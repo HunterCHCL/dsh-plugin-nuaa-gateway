@@ -1,0 +1,430 @@
+# NUAA 网关：路由 + 回退守卫 + 体检工具，一个 bundle 全包。
+#
+# 凭证只放一处：用户环境变量 NUAA_GATEWAY_KEY。
+#   Authorization: "Bearer " + process.env.NUAA_GATEWAY_KEY
+# 设置方法（设置后必须重启 DSH 才会生效）：
+#   [Environment]::SetEnvironmentVariable('NUAA_GATEWAY_KEY','sk-...','User')
+# 或：setx NUAA_GATEWAY_KEY "sk-..."
+# 本文件里刻意不含明文令牌，所以这个目录可以直接分享给别人。
+#
+# `llm-pi-ai` 这条覆盖是 `nuaa` 路由的唯一声明处；没有它，绑在
+# `nuaa/deepseek-v4.1-flash` 上的会话会直接报 NO_ADAPTER。
+# 代价：更新/重载这个 bundle 时路由会跟着短暂消失（旧的两包拆分正是为规避这点），
+# 所以改完请重启 DSH，不要在会话进行中热重载。
+- id: llm-pi-ai
+  name: '@deepseek-ai/dsh-llm-pi-ai'
+  config:
+    providers:
+      nuaa:
+        displayName: NUAA 网关
+        api: openai-completions
+        baseURL: https://token.nuaa.edu.cn/v1
+        # 认证走 apiKeyEnv，不手写 headers。
+        #
+        # 原来这里是 `headers: Authorization: !!js '...'`，能跑，但会让设置页保存
+        # 任何 provider 时报 `$.providers.nuaa.headers.Authorization expected string
+        # but got [object Object]` —— llm-pi-ai 的 schema 是 z.dict(z.string())，
+        # 而 !!js 表达式解析后是待求值的对象，不是字符串；设置页每次保存都会
+        # 把整个 providers 回读校验，所以先卡在 nuaa，根本走不到新加的 provider。
+        #
+        # apiKeyEnv 是官方声明的凭证引用（z.string().role('credential-ref')）：
+        # 适配器取到密钥后作为请求的 apiKey 传下去，pi-ai 把 apiKey 当作最高优先级
+        # 的认证覆盖，效果与原来手写 Bearer 头一致，但值始终是字符串。
+        apiKeyEnv: NUAA_GATEWAY_KEY
+        compat:
+          thinkingFormat: deepseek
+          # 网关的 OpenAI 兼容层只认 max_completion_tokens：传 max_tokens 时
+          # 它不生效也不报错，最终按 contextWindow 顶格申请，直接超限。
+          maxTokensField: max_completion_tokens
+        # 2026-12-14 实测 /v1/models 共 19 个模型，全部接入（默认全部暴露）。
+        # 容量公式：除指定的 4 个 1.02M 模型外，contextWindow = min(目录 context_window, 272144)；
+        # 这 4 个（deepseek-flash、deepseek-v4-pro-0813、deepseek/deepseek-v4-pro-0813、
+        # deepseek/deepseek-v4.1-flash）按目录标称用 1024000（2026-12-14 用户要求，
+        # 未逐模型实测网关合计上限）；默认 deepseek-v4.1-flash 仍是 272144。
+        # maxTokens = min(目录 max_tokens, 131072)。272144 是 deepseek-v4.1-flash
+        # 已实测的网关「输入 + max_completion_tokens」合计硬顶；其它模型的
+        # 实际合计上限尚未逐模型测量，先用该保守上限，避免 DSH 压缩触发过晚。
+        # DSH 0.3.0-rc.2 的推理等级键只支持 7 个：off/minimal/low/medium/high/xhigh/max。
+        # 这里全部声明；off 经 thinkingFormat=deepseek 发 thinking.type=disabled，
+        # 其它档位发 thinking.type=enabled + reasoning_effort=<同名 wire 值>。
+        # 默认档位 high（显式选择会覆盖）；网关还接受 none/ultra，但 DSH 无对应键。
+        reasoning: high
+        models:
+          - id: deepseek-v4.1-flash
+            name: 'DeepSeek V4.1 Flash'
+            contextWindow: 272144
+            maxTokens: 131072
+            input: [text, image]
+            reasoningEfforts:
+              off:
+              minimal: minimal
+              low: low
+              medium: medium
+              high: high
+              xhigh: xhigh
+              max: max
+          - id: deepseek-flash
+            name: 'DeepSeek Flash'
+            contextWindow: 1024000
+            maxTokens: 131072
+            input: [text, image]
+            reasoningEfforts:
+              off:
+              minimal: minimal
+              low: low
+              medium: medium
+              high: high
+              xhigh: xhigh
+              max: max
+          - id: deepseek-v4-pro-0813
+            name: 'DeepSeek V4 Pro 0813'
+            contextWindow: 1024000
+            maxTokens: 131072
+            input: [text]
+            reasoningEfforts:
+              off:
+              minimal: minimal
+              low: low
+              medium: medium
+              high: high
+              xhigh: xhigh
+              max: max
+          - id: deepseek/deepseek-v4-pro-0813
+            name: 'DeepSeek V4 Pro 0813（前缀别名）'
+            contextWindow: 1024000
+            maxTokens: 131072
+            input: [text]
+            reasoningEfforts:
+              off:
+              minimal: minimal
+              low: low
+              medium: medium
+              high: high
+              xhigh: xhigh
+              max: max
+          - id: deepseek/deepseek-v4.1-flash
+            name: 'DeepSeek V4.1 Flash（前缀别名）'
+            contextWindow: 1024000
+            maxTokens: 131072
+            input: [text, image]
+            reasoningEfforts:
+              off:
+              minimal: minimal
+              low: low
+              medium: medium
+              high: high
+              xhigh: xhigh
+              max: max
+          - id: glm-5.3
+            name: 'GLM-5.3'
+            contextWindow: 272144
+            maxTokens: 128000
+            input: [text]
+            reasoningEfforts:
+              off:
+              minimal: minimal
+              low: low
+              medium: medium
+              high: high
+              xhigh: xhigh
+              max: max
+          - id: glm-5.3-flash
+            name: 'GLM-5.3-Flash'
+            contextWindow: 272144
+            maxTokens: 128000
+            input: [text, image]
+            reasoningEfforts:
+              off:
+              minimal: minimal
+              low: low
+              medium: medium
+              high: high
+              xhigh: xhigh
+              max: max
+          - id: glm-5.3-flashx
+            name: 'GLM-5.3-FlashX'
+            contextWindow: 272144
+            maxTokens: 128000
+            input: [text, image]
+            reasoningEfforts:
+              off:
+              minimal: minimal
+              low: low
+              medium: medium
+              high: high
+              xhigh: xhigh
+              max: max
+          - id: glm-5.4
+            name: 'GLM-5.4'
+            contextWindow: 272144
+            maxTokens: 128000
+            input: [text, image]
+            reasoningEfforts:
+              off:
+              minimal: minimal
+              low: low
+              medium: medium
+              high: high
+              xhigh: xhigh
+              max: max
+          - id: kimi-k2.7-code-highspeed
+            name: 'Kimi K2.7 Code Highspeed'
+            contextWindow: 256000
+            maxTokens: 131072
+            input: [text, image]
+            reasoningEfforts:
+              off:
+              minimal: minimal
+              low: low
+              medium: medium
+              high: high
+              xhigh: xhigh
+              max: max
+          - id: kimi-k2.8-preview
+            name: 'Kimi K2.8 Preview'
+            contextWindow: 272144
+            maxTokens: 131072
+            input: [text, image]
+            reasoningEfforts:
+              off:
+              minimal: minimal
+              low: low
+              medium: medium
+              high: high
+              xhigh: xhigh
+              max: max
+          - id: kimi-k3
+            name: 'Kimi K3'
+            contextWindow: 272144
+            maxTokens: 131072
+            input: [text, image]
+            reasoningEfforts:
+              off:
+              minimal: minimal
+              low: low
+              medium: medium
+              high: high
+              xhigh: xhigh
+              max: max
+          - id: minimax-m3.1-flash
+            name: 'MiniMax M3.1 Flash'
+            contextWindow: 272144
+            maxTokens: 131072
+            input: [text, image]
+            reasoningEfforts:
+              off:
+              minimal: minimal
+              low: low
+              medium: medium
+              high: high
+              xhigh: xhigh
+              max: max
+          - id: minimax-m4
+            name: 'MiniMax M4'
+            contextWindow: 272144
+            maxTokens: 131072
+            input: [text, image]
+            reasoningEfforts:
+              off:
+              minimal: minimal
+              low: low
+              medium: medium
+              high: high
+              xhigh: xhigh
+              max: max
+          - id: mimo-v2.6-flash
+            name: 'MiMo V2.6 Flash'
+            contextWindow: 272144
+            maxTokens: 128000
+            input: [text, image]
+            reasoningEfforts:
+              off:
+              minimal: minimal
+              low: low
+              medium: medium
+              high: high
+              xhigh: xhigh
+              max: max
+          - id: mimo-v2.6-pro
+            name: 'MiMo V2.6 Pro'
+            contextWindow: 272144
+            maxTokens: 128000
+            input: [text, image]
+            reasoningEfforts:
+              off:
+              minimal: minimal
+              low: low
+              medium: medium
+              high: high
+              xhigh: xhigh
+              max: max
+          - id: hy:latest
+            name: '混元HY系列（最新hy4-flash）'
+            contextWindow: 272144
+            maxTokens: 131072
+            input: [text]
+            reasoningEfforts:
+              off:
+              minimal: minimal
+              low: low
+              medium: medium
+              high: high
+              xhigh: xhigh
+              max: max
+          - id: step-5
+            name: 'Step 5'
+            contextWindow: 272144
+            maxTokens: 131072
+            input: [text, image]
+            reasoningEfforts:
+              off:
+              minimal: minimal
+              low: low
+              medium: medium
+              high: high
+              xhigh: xhigh
+              max: max
+          - id: step-5-preview
+            name: 'Step 5 Preview'
+            contextWindow: 272144
+            maxTokens: 64000
+            input: [text, image]
+            reasoningEfforts:
+              off:
+              minimal: minimal
+              low: low
+              medium: medium
+              high: high
+              xhigh: xhigh
+              max: max
+      # 阿里云百炼（DashScope）OpenAI 兼容端点。
+      # 与控制台「兼容模式」的 baseURL 一致；Key 走 apiKeyEnv，值放在
+      # 用户环境变量 ALIYUN_API_KEY 里（不写进本文件，本文件可安全分享）。
+      aliyun:
+        displayName: 阿里云百炼
+        api: openai-completions
+        baseURL: https://dashscope.aliyuncs.com/compatible-mode/v1
+        apiKeyEnv: ALIYUN_API_KEY
+        compat:
+          thinkingFormat: deepseek
+        models:
+          - id: deepseek-v4-pro
+            name: DeepSeek V4 Pro (阿里云)
+            contextWindow: 1000000
+            maxTokens: 128000
+            input:
+              - text
+              - image
+            reasoningEfforts:
+              off:
+              high: high
+          # 注意：本账号的 deepseek-v4.1-flash 免费额度已耗尽
+          # （403 AllocationQuota.FreeTierOnly）。1017 是同系列的新版本，
+          # 免费额度仍可用，因此这里挂 1017 而不是原始 id。
+          # 若将来给账号充值，可以把下面这行换回 deepseek-v4.1-flash。
+          - id: deepseek-v4.1-flash-1017
+            name: DeepSeek V4.1 Flash 1017 (阿里云)
+            contextWindow: 1000000
+            maxTokens: 128000
+            input:
+              - text
+              - image
+            reasoningEfforts:
+              off:
+              high: high
+          - id: qwen4-max
+            name: Qwen4 Max (阿里云)
+            contextWindow: 1000000
+            maxTokens: 128000
+            input:
+              - text
+              - image
+            reasoningEfforts:
+              off:
+              high: high
+          # ── 以下为百炼免费额度序列（2026-12-02 逐个实测可用）──
+          # 每个模型有各自独立的免费额度，分散使用可显著提高总可用量。
+          # 实测方法：带该 id 发一次 max_tokens=8 的请求，不报
+          # AllocationQuota.FreeTierOnly 即视为可用。
+          - id: qwen3.8-flash
+            name: Qwen3.8 Flash（免费·日常主力）
+            contextWindow: 1000000
+            maxTokens: 128000
+            input: [text, image]
+            reasoningEfforts:
+              off:
+              high: high
+          - id: qwen3.8-max
+            name: Qwen3.8 Max（免费·复杂任务）
+            contextWindow: 1000000
+            maxTokens: 128000
+            input: [text, image]
+            reasoningEfforts:
+              off:
+              high: high
+          - id: qwen3.7-flash
+            name: Qwen3.7 Flash（免费·子代理）
+            contextWindow: 1000000
+            maxTokens: 128000
+            input: [text, image]
+          - id: qwen3.7-max
+            name: Qwen3.7 Max（免费）
+            contextWindow: 1000000
+            maxTokens: 128000
+            input: [text, image]
+          - id: qwen3.7-plus
+            name: Qwen3.7 Plus（免费）
+            contextWindow: 1000000
+            maxTokens: 128000
+            input: [text, image]
+          - id: qwen3.6-flash
+            name: Qwen3.6 Flash（免费）
+            contextWindow: 1000000
+            maxTokens: 128000
+            input: [text, image]
+          - id: qwen3-coder-flash
+            name: Qwen3 Coder Flash（免费·编程）
+            contextWindow: 1000000
+            maxTokens: 32768
+            input: [text]
+          - id: qwen-long
+            name: Qwen Long（免费·超长文档）
+            contextWindow: 1000000
+            maxTokens: 32768
+            input: [text]
+          - id: qwen-flash
+            name: Qwen Flash（免费·轻量）
+            contextWindow: 1000000
+            maxTokens: 32768
+            input: [text, image]
+          - id: qwen-plus
+            name: Qwen Plus（免费·均衡）
+            contextWindow: 1000000
+            maxTokens: 32768
+            input: [text, image]
+          - id: qwen-max
+            name: Qwen Max（免费·旗舰）
+            contextWindow: 32768
+            maxTokens: 8192
+            input: [text]
+# 新会话默认走 NUAA；已保存的模型选择优先。
+- id: agent-default-model
+  name: '@deepseek-ai/dsh-agent-default-model'
+  config:
+    provider: nuaa
+    model: deepseek-v4.1-flash
+- insert:
+    - id: nuaa-gateway
+      name: '@local/dsh-nuaa-gateway'
+      config:
+        # 状态灯悬停时的额度来自 GET /v1/me，读的是同一个环境变量，不另存一份钥匙。
+        apiKeyEnv: NUAA_GATEWAY_KEY
+        # 可选：EasyConnect 不在默认安装位置时由用户在 profile 里设置。
+        # 该路径只来自插件配置，不接受模型工具参数（campus_connect 只有 timeoutMs）。
+        # easyConnectPath: 'C:\Program Files (x86)\Sangfor\SSL\EasyConnect\EasyConnect.exe'
+        # 可选：本地用量/推断价的 JSON 观测文件。默认只在内存中（插件重载/DSH 重启后清空）。
+        # 只保存时间、模型 id、各类 token 数与额度增量，不保存 prompt、响应或 Key。
+        # usageStorePath: 'C:\Users\your-name\.dsh\nuaa-gateway-usage.json'
+        # 可选：模型计价页「已记录的价格」表的 JSON 文件。默认只在内存中。
+        # 只保存模型 id、时段说明、四项单价、备注与更新时间，不保存 prompt/响应/Key。
+        # priceStorePath: 'C:\Users\your-name\.dsh\nuaa-gateway-prices.json'

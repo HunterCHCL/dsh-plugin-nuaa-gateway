@@ -1,0 +1,53 @@
+{
+  "name": "@local/dsh-nuaa-gateway",
+  "version": "2.15.0",
+  "private": true,
+  "description": "NUAA gateway in one bundle: registers the nuaa route with all 19 gateway models and reasoning levels, retries retryable failures, then asks before falling back to DeepSeek official, and ships a right-click three-tab model menu (selection, locally monitored usage/inferred prices, per-model limits and default reasoning, recorded slot prices) plus the health, route, campus and resolver-diagnostic tools.",
+  "type": "module",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg",
+    "README.md",
+    "DEPLOY.md",
+    "AGENTS.md",
+    "docs",
+    "install.ps1",
+    "vendor",
+    "CHANGELOG.md",
+    "test",
+    "scripts",
+    "src"
+  ],
+  "dsh": {
+    "artifact": {
+      "dir": "dsh-plugin-nuaa-gateway"
+    },
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-layout"
+      ]
+    }
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "build:client": "node scripts/build-client.mjs",
+    "test": "node test/smoke.mjs"
+  },
+  "engines": {
+    "dsh": "^0.3.0-rc.2"
+  }
+}

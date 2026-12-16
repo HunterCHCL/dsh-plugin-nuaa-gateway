@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <defs>
+    <linearGradient id="ng-bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0f2e4f"/>
+      <stop offset="1" stop-color="#071726"/>
+    </linearGradient>
+    <linearGradient id="ng-line" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#7dd3fc"/>
+      <stop offset="1" stop-color="#38bdf8"/>
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="14" fill="url(#ng-bg)"/>
+  <path d="M14 44c8-4 12-12 18-12s10 6 18 10" stroke="url(#ng-line)" stroke-width="3" fill="none" stroke-linecap="round"/>
+  <circle cx="14" cy="44" r="4" fill="#bfe3ff"/>
+  <circle cx="32" cy="32" r="5" fill="#7dd3fc"/>
+  <circle cx="50" cy="42" r="4" fill="#bfe3ff"/>
+  <path d="M32 20v7" stroke="#7dd3fc" stroke-width="2.4" stroke-linecap="round"/>
+  <path d="M26 24c2 2 4 3 6 3s4-1 6-3" stroke="#7dd3fc" stroke-width="2.4" fill="none" stroke-linecap="round"/>
+</svg>
