@@ -44,7 +44,14 @@ export function createHostFixture(options = {}) {
     },
     llm,
   };
-  plugin.apply(ctx, options.config ?? {});
+  const config = { ...(options.config ?? {}) };
+  if (config.modelLockStorePath === undefined && options.defaultModelLockStore !== true) {
+    config.modelLockStorePath = false;
+  }
+  if (config.priceScheduleStorePath === undefined) {
+    config.priceScheduleStorePath = false;
+  }
+  plugin.apply(ctx, config);
   return { ctx, routes, tools, streamHook, llm };
 }
 

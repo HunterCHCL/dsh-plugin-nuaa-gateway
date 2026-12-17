@@ -296,6 +296,22 @@ export async function run({ check, equal, assert, deepEqual, root }) {
       updatedAt: null,
       entries: [],
     };
+    let scheduleState = {
+      ok: true,
+      timeZone: 'Asia/Shanghai',
+      persistent: false,
+      lastStoreError: '',
+      updatedAt: null,
+      note: '本地测试时段规则',
+      items: t.publicNuaaPricing().items.map((item) => ({
+        id: item.id,
+        baseline: item.schedule,
+        custom: null,
+        effective: item.schedule,
+        customized: false,
+        updatedAt: null,
+      })),
+    };
     const writes = [];
     let closed = 0;
     const oldFetch = globalThis.fetch;
@@ -318,6 +334,38 @@ export async function run({ check, equal, assert, deepEqual, root }) {
         }
         priceReads += 1;
         return { ok: true, status: 200, json: async () => JSON.parse(JSON.stringify(priceBook)) };
+      }
+      if (String(url).includes('/api/nuaa-gateway/schedules')) {
+        if (init.method === 'POST') {
+          const payload = JSON.parse(init.body);
+          scheduleState = {
+            ...scheduleState,
+            updatedAt: '2026-12-17T06:00:00.000Z',
+            items: scheduleState.items.map((item) => {
+              if (item.id !== payload.model) return item;
+              if (payload.schedule === null) {
+                return { ...item, custom: null, effective: item.baseline, customized: false, updatedAt: null };
+              }
+              const effective = payload.schedule.slots.map((slot) => ({
+                days: [...slot.days], start: slot.start, end: slot.end, factor: payload.schedule.factor,
+              }));
+              return {
+                ...item,
+                custom: payload.schedule,
+                effective,
+                customized: true,
+                updatedAt: '2026-12-17T06:00:00.000Z',
+              };
+            }),
+          };
+          const item = scheduleState.items.find((entry) => entry.id === payload.model);
+          return {
+            ok: true,
+            status: 200,
+            json: async () => JSON.parse(JSON.stringify({ ...scheduleState, model: payload.model, item })),
+          };
+        }
+        return { ok: true, status: 200, json: async () => JSON.parse(JSON.stringify(scheduleState)) };
       }
       if (init.method === 'POST') {
         const payload = JSON.parse(init.body);
@@ -456,6 +504,451 @@ export async function run({ check, equal, assert, deepEqual, root }) {
       equal(writes[0].enabled.length, 19);
       deepEqual(writes[0].settings['deepseek-v4.1-flash'], { contextWindow: 512000, maxTokens: 64000 });
       equal(closed, 1, '保存成功后应关闭弹窗');
+    } finally {
+      if (oldFetch === undefined) delete globalThis.fetch; else globalThis.fetch = oldFetch;
+    }
+  });
+
+  await check('三标签模型弹窗：拉取模型、拉取模型设置与设置锁（React 桩渲染）', async () => {
+    const t = plugin.__testing;
+    const { createModelPicker } = require('../../src/client/model-picker.cjs');
+    const initial = {
+      ok: true,
+      provider: 'nuaa',
+      models: t.publicNuaaModels(),
+      enabled: [...t.NUAA_MODEL_IDS],
+      revision: 7,
+      writable: true,
+      reasoning: 'high',
+      settings: Object.fromEntries(t.NUAA_MODELS.map((model) => [model.id, {
+        contextWindow: model.contextWindow, maxTokens: model.maxTokens,
+      }])),
+      pricing: t.publicNuaaPricing(),
+      locks: { ok: true, ids: [], persistent: true, lastStoreError: '', updatedAt: null, note: '' },
+    };
+    const newModel = {
+      id: 'gateway-new',
+      name: 'Gateway New',
+      vendor: 'acme',
+      contextWindow: 200000,
+      maxTokens: 100000,
+      input: ['text', 'image'],
+      reasoningEfforts: { ...t.NUAA_REASONING_EFFORTS },
+      limits: { contextWindowMax: 200000, maxTokensMax: 100000 },
+      source: 'gateway',
+      gateway: {
+        displayName: 'Gateway New', vendor: 'acme', contextWindow: 200000, maxTokens: 100000,
+        inputModalities: ['text', 'image'], missing: false,
+      },
+      gatewayMissing: false,
+    };
+    const fetchedModels = t.publicNuaaModels().map((model) => ({
+      ...model,
+      ...(model.id === 'deepseek-flash' ? { name: 'DeepSeek flash（最新1214版）' } : {}),
+      source: 'builtin',
+      gateway: {
+        displayName: model.id === 'deepseek-flash' ? 'DeepSeek flash（最新1214版）' : model.name,
+        vendor: model.vendor,
+        contextWindow: model.limits.contextWindowMax,
+        maxTokens: model.limits.maxTokensMax,
+        inputModalities: [...model.input],
+        missing: false,
+      },
+      gatewayMissing: false,
+    })).concat([newModel]);
+    let current = JSON.parse(JSON.stringify(initial));
+    let currentLocks = { ok: true, ids: [], persistent: true, lastStoreError: '', updatedAt: null, note: '' };
+    let fetchReads = 0;
+    let lockWrites = 0;
+    const writes = [];
+    let closed = 0;
+    const priceBook = {
+      ok: true, currency: 'CNY', unitTokens: 1000000, persistent: false,
+      lastStoreError: '', updatedAt: null, entries: [],
+    };
+    const oldFetch = globalThis.fetch;
+    globalThis.fetch = async (url, init = {}) => {
+      const target = String(url);
+      if (target.includes('/api/nuaa-gateway/prices')) {
+        return { ok: true, status: 200, json: async () => JSON.parse(JSON.stringify(priceBook)) };
+      }
+      if (target.includes('/api/nuaa-gateway/models/fetch')) {
+        fetchReads += 1;
+        return {
+          ok: true,
+          status: 200,
+          json: async () => JSON.parse(JSON.stringify({
+            ...current,
+            ok: true,
+            models: fetchedModels,
+            enabled: [...t.NUAA_MODEL_IDS],
+            settings: initial.settings,
+            pricing: initial.pricing,
+            locks: currentLocks,
+            fetchedAt: '2026-12-17T00:00:00.000Z',
+            summary: {
+              gatewayCount: fetchedModels.length,
+              catalogTotal: fetchedModels.length,
+              added: ['gateway-new'],
+              missing: [],
+              ignored: 0,
+            },
+          })),
+        };
+      }
+      if (target.includes('/api/nuaa-gateway/models/locks')) {
+        if (init.method === 'POST') {
+          lockWrites += 1;
+          const payload = JSON.parse(init.body);
+          currentLocks = {
+            ok: true, ids: [...payload.ids], persistent: true, lastStoreError: '',
+            updatedAt: '2026-12-17T00:01:00.000Z', note: '',
+          };
+          return { ok: true, status: 200, json: async () => JSON.parse(JSON.stringify(currentLocks)) };
+        }
+        return { ok: true, status: 200, json: async () => JSON.parse(JSON.stringify(currentLocks)) };
+      }
+      if (init.method === 'POST') {
+        const payload = JSON.parse(init.body);
+        writes.push(payload);
+        current = {
+          ...current,
+          revision: current.revision + 1,
+          enabled: [...payload.enabled],
+          reasoning: payload.reasoning ?? current.reasoning,
+          settings: { ...current.settings, ...(payload.settings || {}) },
+          locks: currentLocks,
+        };
+        return { ok: true, status: 200, json: async () => JSON.parse(JSON.stringify({ ...current, ok: true, saved: payload.enabled })) };
+      }
+      return { ok: true, status: 200, json: async () => JSON.parse(JSON.stringify(current)) };
+    };
+    try {
+      const harness = createHookRenderer(
+        (React, h) => createModelPicker(React, h).ModelDialog,
+        { onClose: () => { closed += 1; } },
+      );
+      await harness.flush();
+
+      let nodes = flattenNodes(harness.tree());
+      let fetchModels = nodes.find((node) => node.type === 'button' && treeText(node) === '拉取模型');
+      assert(fetchModels !== undefined, '模型选择页应有「拉取模型」按钮');
+      fetchModels.props.onClick();
+      await harness.flush();
+      equal(fetchReads, 1, '拉取模型应调用一次 /models/fetch');
+      equal(writes.length, 0, '拉取模型不应直接保存模型配置');
+      nodes = flattenNodes(harness.tree());
+      equal(nodes.filter((node) => node.props.type === 'checkbox').length, 20, '应显示网关新增模型');
+      assert(treeText(harness.tree()).includes('Gateway New'), '应显示网关新增模型名称');
+      assert(treeText(harness.tree()).includes('DeepSeek flash（最新1214版）'), '应显示拉取后的内置模型新名称');
+      assert(treeText(harness.tree()).includes('新增 1 个'), '应提示新增模型数量');
+      const newCheckbox = nodes.find((node) => node.props['aria-label'] === 'Gateway New (gateway-new)');
+      assert(newCheckbox !== undefined, '新模型应有复选框');
+      equal(newCheckbox.props.checked, false, '新模型默认不勾选');
+      newCheckbox.props.onChange({ target: { checked: true } });
+      await harness.flush(2);
+
+      nodes = flattenNodes(harness.tree());
+      nodes.filter((node) => node.props.role === 'tab' && treeText(node) === '模型设置')[0].props.onClick();
+      await harness.flush(2);
+      nodes = flattenNodes(harness.tree());
+      let contextInput = nodes.find((node) => node.props['aria-label'] === '上下文长度：DeepSeek V4.1 Flash');
+      let maxInput = nodes.find((node) => node.props['aria-label'] === '最大输出长度：DeepSeek V4.1 Flash');
+      contextInput.props.onChange({ target: { value: '333333' } });
+      maxInput.props.onChange({ target: { value: '22222' } });
+      await harness.flush(2);
+      nodes = flattenNodes(harness.tree());
+      const lockButton = nodes.find((node) => node.props['aria-label'] === '设置锁：DeepSeek V4.1 Flash');
+      assert(lockButton !== undefined, '每行应有设置锁按钮');
+      equal(lockButton.props['aria-pressed'], 'false');
+      lockButton.props.onClick();
+      await harness.flush();
+      equal(lockWrites, 1, '点击设置锁应写入 Host 锁路由');
+      nodes = flattenNodes(harness.tree());
+      equal(nodes.find((node) => node.props['aria-label'] === '设置锁：DeepSeek V4.1 Flash').props['aria-pressed'], 'true');
+      assert(treeText(harness.tree()).includes('已锁定 1 个'), '应显示已锁定数量');
+
+      nodes = flattenNodes(harness.tree());
+      const fetchSettings = nodes.find((node) => node.type === 'button' && treeText(node) === '拉取模型设置');
+      assert(fetchSettings !== undefined, '模型设置页应有「拉取模型设置」按钮');
+      fetchSettings.props.onClick();
+      await harness.flush();
+      equal(fetchReads, 2, '拉取模型设置应再次调用 /models/fetch');
+      nodes = flattenNodes(harness.tree());
+      contextInput = nodes.find((node) => node.props['aria-label'] === '上下文长度：DeepSeek V4.1 Flash');
+      maxInput = nodes.find((node) => node.props['aria-label'] === '最大输出长度：DeepSeek V4.1 Flash');
+      equal(contextInput.props.value, '333333', '锁定模型的上下文不应被覆盖');
+      equal(maxInput.props.value, '22222', '锁定模型的最大输出不应被覆盖');
+      equal(nodes.find((node) => node.props['aria-label'] === '上下文长度：DeepSeek flash（最新1214版）').props.value, '1024000');
+      equal(nodes.find((node) => node.props['aria-label'] === '最大输出长度：DeepSeek flash（最新1214版）').props.value, '1023999',
+        'max>=context 应钳制为 context-1');
+      equal(nodes.find((node) => node.props['aria-label'] === '上下文长度：GLM-5.3').props.value, '1000000');
+      equal(nodes.find((node) => node.props['aria-label'] === '最大输出长度：GLM-5.3').props.value, '128000');
+      equal(nodes.find((node) => node.props['aria-label'] === '上下文长度：Gateway New').props.value, '200000');
+      equal(nodes.find((node) => node.props['aria-label'] === '最大输出长度：Gateway New').props.value, '100000');
+      assert(treeText(harness.tree()).includes('跳过 1 个已锁定模型'), '应提示锁定跳过数量');
+      assert(treeText(harness.tree()).includes('最大输出因必须小于上下文已下调'), '应提示钳制原因');
+
+      nodes = flattenNodes(harness.tree());
+      const resetAll = nodes.find((node) => node.type === 'button' && treeText(node) === '恢复全部默认');
+      resetAll.props.onClick();
+      await harness.flush(2);
+      nodes = flattenNodes(harness.tree());
+      equal(nodes.find((node) => node.props['aria-label'] === '上下文长度：DeepSeek V4.1 Flash').props.value, '333333',
+        '恢复全部默认应跳过锁定模型');
+      equal(nodes.find((node) => node.props['aria-label'] === '最大输出长度：DeepSeek flash（最新1214版）').props.value, '131072',
+        '未锁定模型恢复目录默认值');
+      equal(nodes.find((node) => node.props['aria-label'] === '恢复 DeepSeek V4.1 Flash 的默认值').props.disabled, true,
+        '锁定模型的行内恢复默认应禁用');
+
+      const save = flattenNodes(harness.tree()).find((node) => node.type === 'button' && treeText(node) === '保存');
+      equal(save.props.disabled, false, '合法设置时保存应可用');
+      save.props.onClick();
+      await harness.flush();
+      equal(writes.length, 1, '应提交一次模型配置保存');
+      assert(writes[0].enabled.includes('gateway-new'), '保存应包含已勾选的新模型');
+      deepEqual(writes[0].settings['gateway-new'], { contextWindow: 200000, maxTokens: 100000 });
+      deepEqual(writes[0].settings['deepseek-v4.1-flash'], { contextWindow: 333333, maxTokens: 22222 });
+      equal(closed, 1, '保存成功后应关闭弹窗');
+    } finally {
+      if (oldFetch === undefined) delete globalThis.fetch; else globalThis.fetch = oldFetch;
+    }
+  });
+
+  await check('计价页高峰时段：独立编辑页、星期/钟表选择、保存、恢复默认与 Escape 层级（React 桩渲染）', async () => {
+    const t = plugin.__testing;
+    const { createModelPicker } = require('../../src/client/model-picker.cjs');
+    const initial = {
+      ok: true,
+      provider: 'nuaa',
+      models: t.publicNuaaModels(),
+      enabled: [...t.NUAA_MODEL_IDS],
+      revision: 3,
+      writable: true,
+      reasoning: 'high',
+      settings: Object.fromEntries(t.NUAA_MODELS.map((model) => [model.id, {
+        contextWindow: model.contextWindow, maxTokens: model.maxTokens,
+      }])),
+      pricing: t.publicNuaaPricing(),
+    };
+    const scheduleItems = t.publicNuaaPricing().items.map((item) => ({
+      id: item.id,
+      baseline: item.schedule,
+      custom: null,
+      effective: item.schedule,
+      customized: false,
+      updatedAt: null,
+    }));
+    let scheduleState = {
+      ok: true,
+      timeZone: 'Asia/Shanghai',
+      persistent: false,
+      lastStoreError: '',
+      updatedAt: null,
+      note: '本地测试时段规则',
+      items: scheduleItems,
+    };
+    const scheduleWrites = [];
+    let usageReads = 0;
+    let closed = 0;
+    const usageReport = {
+      ok: true,
+      generatedAt: '2026-12-17T06:00:00.000Z',
+      currency: 'CNY',
+      unitTokens: 1000000,
+      timeZone: 'Asia/Shanghai',
+      note: '本地观测推断，不是账单。',
+      monitor: {
+        persistent: false,
+        retentionMs: 14 * 24 * 60 * 60 * 1000,
+        maxObservations: 2000,
+        sampleCount: 0,
+        baseline: null,
+        pending: null,
+        lastQuotaError: '',
+        lastStoreError: '',
+        unattributedCost: 0,
+        dropped: { mixedModels: 0, unpriced: 0, resets: 0, beforeBaseline: 0 },
+      },
+      items: [],
+    };
+    const oldFetch = globalThis.fetch;
+    globalThis.fetch = async (url, init = {}) => {
+      if (String(url).includes('/api/nuaa-gateway/usage')) {
+        usageReads += 1;
+        return { ok: true, status: 200, json: async () => JSON.parse(JSON.stringify(usageReport)) };
+      }
+      if (String(url).includes('/api/nuaa-gateway/prices')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            ok: true, currency: 'CNY', unitTokens: 1000000, persistent: false,
+            lastStoreError: '', updatedAt: null, entries: [],
+          }),
+        };
+      }
+      if (String(url).includes('/api/nuaa-gateway/schedules')) {
+        if (init.method === 'POST') {
+          const payload = JSON.parse(init.body);
+          scheduleWrites.push(payload);
+          scheduleState = {
+            ...scheduleState,
+            updatedAt: '2026-12-17T06:00:00.000Z',
+            items: scheduleState.items.map((item) => {
+              if (item.id !== payload.model) return item;
+              if (payload.schedule === null) {
+                return { ...item, custom: null, effective: item.baseline, customized: false, updatedAt: null };
+              }
+              return {
+                ...item,
+                custom: payload.schedule,
+                effective: payload.schedule.slots.map((slot) => ({
+                  days: [...slot.days], start: slot.start, end: slot.end, factor: payload.schedule.factor,
+                })),
+                customized: true,
+                updatedAt: '2026-12-17T06:00:00.000Z',
+              };
+            }),
+          };
+          const item = scheduleState.items.find((entry) => entry.id === payload.model);
+          return {
+            ok: true,
+            status: 200,
+            json: async () => JSON.parse(JSON.stringify({ ...scheduleState, model: payload.model, item })),
+          };
+        }
+        return { ok: true, status: 200, json: async () => JSON.parse(JSON.stringify(scheduleState)) };
+      }
+      return { ok: true, status: 200, json: async () => JSON.parse(JSON.stringify(initial)) };
+    };
+    try {
+      const harness = createHookRenderer(
+        (React, h) => createModelPicker(React, h).ModelDialog,
+        { onClose: () => { closed += 1; } },
+      );
+      await harness.flush();
+      let nodes = flattenNodes(harness.tree());
+      nodes.find((node) => node.props.role === 'tab' && treeText(node) === '模型计价').props.onClick();
+      await harness.flush();
+      assert(!treeText(harness.tree()).includes('读取高峰时段失败'), '时段规则应正常读取');
+      const focusTarget = { focused: 0, focus() { this.focused += 1; } };
+
+      let entry = flattenNodes(harness.tree()).find((node) => node.type === 'button'
+        && String(node.props.className || '').includes('nuaa-schedule-entry'));
+      assert(entry !== undefined, '计价页应有高峰时段入口');
+      equal(entry.props.disabled, false, '时段规则载入后入口应可用');
+      entry.props.onClick({ currentTarget: focusTarget });
+      await harness.flush(2);
+
+      equal(flattenNodes(harness.tree()).filter((node) => node.props.role === 'tab').length, 0, '编辑页应隐藏三标签');
+      assert(treeText(harness.tree()).includes('时段调整 · DeepSeek V4.1 Flash'), '应进入独立编辑页');
+      let weekdayButtons = flattenNodes(harness.tree()).filter((node) => node.type === 'button'
+        && ['周一', '周二', '周三', '周四', '周五', '周六', '周日'].includes(treeText(node)));
+      equal(weekdayButtons.length, 7, '应显示周一至周日七个按钮');
+      deepEqual(weekdayButtons.map(treeText), ['周一', '周二', '周三', '周四', '周五', '周六', '周日']);
+      equal(weekdayButtons[0].props['aria-pressed'], 'true');
+      equal(weekdayButtons[5].props['aria-pressed'], 'false');
+
+      weekdayButtons[5].props.onClick();
+      await harness.flush(2);
+      assert(flattenNodes(harness.tree()).some((node) => node.props['aria-label'] === '周六时段'),
+        '选择周六应出现该天面板');
+      assert(treeText(harness.tree()).includes('请选择完整的开始与结束时间'), '新增空时段应行内报错');
+      let saveButton = flattenNodes(harness.tree()).find((node) => node.type === 'button' && treeText(node) === '保存时段');
+      equal(saveButton.props.disabled, true, '存在空时段时保存应禁用');
+
+      nodes = flattenNodes(harness.tree());
+      nodes.find((node) => node.type === 'button' && treeText(node) === '周六').props.onClick();
+      await harness.flush(2);
+      equal(flattenNodes(harness.tree()).some((node) => node.props['aria-label'] === '周六时段'), false,
+        '取消选择应移除该天');
+
+      let trigger = flattenNodes(harness.tree()).find((node) => node.type === 'button'
+        && node.props['aria-label'] === '周一 开始时间：09:00');
+      assert(trigger !== undefined, '周一应显示钟表触发按钮');
+      trigger.props.onClick({ currentTarget: focusTarget });
+      await harness.flush(2);
+      assert(flattenNodes(harness.tree()).some((node) => node.props.role === 'dialog'
+        && String(node.props['aria-label']).includes('钟表选择')), '点击时间应打开钟表选择器');
+      nodes = flattenNodes(harness.tree());
+      nodes.find((node) => node.type === 'button' && node.props['aria-label'] === '上午 8 点').props.onClick();
+      await harness.flush(2);
+      nodes = flattenNodes(harness.tree());
+      nodes.find((node) => node.type === 'button' && treeText(node) === '选择分钟').props.onClick();
+      await harness.flush(2);
+      nodes = flattenNodes(harness.tree());
+      nodes.find((node) => node.type === 'button' && node.props['aria-label'] === '30 分').props.onClick();
+      await harness.flush(2);
+      nodes = flattenNodes(harness.tree());
+      nodes.find((node) => node.type === 'button' && treeText(node) === '确定').props.onClick();
+      await harness.flush(2);
+      assert(flattenNodes(harness.tree()).some((node) => node.type === 'button'
+        && node.props['aria-label'] === '周一 开始时间：08:30'), '钟表选择结果应回写到时段');
+
+      nodes = flattenNodes(harness.tree());
+      nodes.find((node) => node.type === 'input' && node.props['aria-label'] === '高峰倍率')
+        .props.onChange({ target: { value: '1' } });
+      await harness.flush(2);
+      saveButton = flattenNodes(harness.tree()).find((node) => node.type === 'button' && treeText(node) === '保存时段');
+      equal(saveButton.props.disabled, true, '倍率 <= 1 应禁用保存');
+      assert(treeText(harness.tree()).includes('高峰倍率必须是大于 1 的数字'), '应显示倍率错误');
+      flattenNodes(harness.tree()).find((node) => node.type === 'input' && node.props['aria-label'] === '高峰倍率')
+        .props.onChange({ target: { value: '2' } });
+      await harness.flush(2);
+
+      const usageBeforeSave = usageReads;
+      saveButton = flattenNodes(harness.tree()).find((node) => node.type === 'button' && treeText(node) === '保存时段');
+      equal(saveButton.props.disabled, false, '修正后应可保存');
+      saveButton.props.onClick();
+      await harness.flush(20);
+      equal(scheduleWrites.length, 1, '应提交一次时段保存');
+      equal(scheduleWrites[0].model, 'deepseek-v4.1-flash');
+      equal(scheduleWrites[0].schedule.factor, 2);
+      deepEqual(scheduleWrites[0].schedule.slots[0], { days: [1], start: '08:30', end: '12:00' });
+      equal(usageReads, usageBeforeSave + 1, '保存时段后应刷新用量');
+      assert(treeText(harness.tree()).includes('已保存「DeepSeek V4.1 Flash」的高峰时段'), '应提示保存成功');
+      entry = flattenNodes(harness.tree()).find((node) => node.type === 'button'
+        && String(node.props.className || '').includes('nuaa-schedule-entry'));
+      assert(treeText(entry).includes('（自定义）'), '入口应显示自定义标记');
+
+      entry.props.onClick({ currentTarget: focusTarget });
+      await harness.flush(2);
+      nodes = flattenNodes(harness.tree());
+      const resetButton = nodes.find((node) => node.type === 'button' && treeText(node) === '恢复默认时段');
+      equal(resetButton.props.disabled, false, '自定义规则可恢复默认');
+      resetButton.props.onClick();
+      await harness.flush(2);
+      assert(treeText(harness.tree()).includes('保存后将恢复默认规则'), '应预览恢复默认结果');
+      saveButton = flattenNodes(harness.tree()).find((node) => node.type === 'button' && treeText(node) === '保存时段');
+      equal(saveButton.props.disabled, false, '恢复默认后应可保存');
+      saveButton.props.onClick();
+      await harness.flush(20);
+      equal(scheduleWrites.length, 2);
+      equal(scheduleWrites[1].schedule, null, '恢复默认应提交 schedule:null');
+      entry = flattenNodes(harness.tree()).find((node) => node.type === 'button'
+        && String(node.props.className || '').includes('nuaa-schedule-entry'));
+      assert(!treeText(entry).includes('（自定义）'), '恢复默认后入口不应再显示自定义');
+
+      entry.props.onClick({ currentTarget: focusTarget });
+      await harness.flush(2);
+      trigger = flattenNodes(harness.tree()).find((node) => node.type === 'button'
+        && node.props['aria-label'] === '周一 开始时间：09:00');
+      trigger.props.onClick({ currentTarget: focusTarget });
+      await harness.flush(2);
+      const escapeEvent = { key: 'Escape', preventDefault() {}, stopPropagation() {} };
+      let root = flattenNodes(harness.tree()).find((node) => String(node.props.className || '').includes('nuaa-models-modal-root'));
+      root.props.onKeyDown(escapeEvent);
+      await harness.flush(2);
+      assert(!flattenNodes(harness.tree()).some((node) => node.props.role === 'dialog'
+        && String(node.props['aria-label']).includes('钟表选择')), '第一次 Escape 只关闭钟表选择器');
+      assert(treeText(harness.tree()).includes('时段调整'), '第一次 Escape 后仍停留在时段编辑页');
+      root = flattenNodes(harness.tree()).find((node) => String(node.props.className || '').includes('nuaa-models-modal-root'));
+      root.props.onKeyDown(escapeEvent);
+      await harness.flush(2);
+      assert(treeText(harness.tree()).includes('基准价快照（只读参考）'), '第二次 Escape 返回计价页');
+      equal(flattenNodes(harness.tree()).filter((node) => node.props.role === 'tab').length, 3, '返回后应恢复三标签');
+      equal(closed, 0, '返回计价页不应关闭整个弹窗');
     } finally {
       if (oldFetch === undefined) delete globalThis.fetch; else globalThis.fetch = oldFetch;
     }

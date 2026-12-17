@@ -1,19 +1,19 @@
 # NUAA 网关插件 · 架构与技术细节
 
-- 对象：`@local/dsh-nuaa-gateway` v2.15.0
+- 对象：`@local/dsh-nuaa-gateway` v2.17.0
 - 对照环境：本机 DSH Desktop Runtime **0.3.0-rc.2**（安装包 `D:/CODING/DeepSeek Harness/resources/app.asar/dsh`）
-- 更新日期：2026-12-16
+- 更新日期：2026-12-17
 - 相关文档：[CODE-REVIEW.md](./CODE-REVIEW.md)（F-01～F-15 修复记录）、[HANDOFF.md](./HANDOFF.md)（当前状态/下一步）、[WORKLOG.md](./WORKLOG.md)、[AGENTS.md](../AGENTS.md)
 
-> 验证边界：本文基于完整静态阅读 + DSH 0.3.0-rc.2 安装包源码对照 + 离线测试（`npm test`，118 项）与本地 127.0.0.1 额度测试。2026-12-14 用真实 Key 拉过 `/v1/models`（19 个）并对每个模型发过一条高思考等级的小请求（19/19 HTTP 200、均有 reasoning_tokens）；本地价格快照的 19 项 base tiers 已再次和实时 `pricing_profile` 逐字段比对一致。2.14.0 的本地用量观测/单价推断只用合成观测与 127.0.0.1 假 `/v1/me` 验证，**没有用真实 Key 观察真实扣费下的推断结果**。2.15.0 新增的本地价格表只用离线 Host/Client/路由/临时文件往返与 hooks 桩渲染验证，**没有在真实浏览器或真实 DSH profile 上验证编辑交互与 `priceStorePath` 持久化**。`client.mjs` 有无 DOM 的 React hooks 桩渲染测试；**没有**在真实浏览器里做视觉/焦点验收、没有在真实 DSH 设置服务上执行模型设置保存、没有跑完整 `/v1/me` live 测试。详见 HANDOFF。
+> 验证边界：本文基于完整静态阅读 + DSH 0.3.0-rc.2 安装包源码对照 + 离线测试（`npm test`，143 项）与本地 127.0.0.1 额度/网关目录测试。2.16.0～2.16.3 的网关拉取、动态新模型、名称更新与设置锁用 127.0.0.1 假 `/v1/models`、临时目录锁文件、fixtures 与 hooks 桩渲染验证；另用本机已存 Key 对真实 `/v1/models` 做了一次只读拉取（200，19 个模型，嵌套 `model_info` 解析成功，未打印 Key；本次无新增模型），**没有在运行中的 DSH/浏览器里点过拉取/锁保存**。2026-12-14 用真实 Key 拉过 `/v1/models`（19 个）并对每个模型发过一条高思考等级的小请求（19/19 HTTP 200、均有 reasoning_tokens）；本地价格快照的 19 项 base tiers 已再次和实时 `pricing_profile` 逐字段比对一致。2.14.0 的本地用量观测/单价推断只用合成观测与 127.0.0.1 假 `/v1/me` 验证，**没有用真实 Key 观察真实扣费下的推断结果**。2.15.0 新增的本地价格表、2.17.0 新增的自定义高峰时段规则与编辑页只用离线 Host/Client/路由/临时文件往返与 hooks 桩渲染验证，**没有在真实浏览器或真实 DSH profile 上验证编辑交互、钟表弹层视觉/焦点与 `priceScheduleStorePath` 持久化**。`client.mjs` 有无 DOM 的 React hooks 桩渲染测试；**没有**在真实浏览器里做视觉/焦点验收、没有在真实 DSH 设置服务上执行模型设置保存、没有跑完整 `/v1/me` live 测试。详见 HANDOFF。
 
 ## 1. 一句话概括
 
 这是一个 DSH **bundle**：
 
 1. `cordis.patch.yml` 声明 `nuaa` provider 的 **19 个模型**（带 7 档思考等级）、`aliyun` provider、新会话默认模型；`src/host/models.js` 持有同一份规范目录和按 DSH settings 保存的模型暴露开关、逐模型容量设置与 provider 默认思考档位；`src/host/pricing.js` 持有本地基准价快照；
-2. `index.js` 是 9 行的 Host 入口，真正的 Host 逻辑拆在 `src/host/*`：在 `llm/stream` 上做零输出重试 + 询问式回退，并捕获每次 NUAA 请求的 `usage` chunk 与 `/v1/me` 额度增量做本地价格推断；注册 5 个诊断工具与 **5 条** owner-only 的本地 HTTP 路由（ask / campus / models / usage / prices）；
-3. Client 源码拆在 `src/client/*.cjs`，由 `scripts/build-client.mjs` 打包成单个 `client.js`（DSH 的 Client 入口）：回退弹窗 + 输入框校园状态灯（**右键**打开含模型选择 / 模型计价 / 模型设置的三标签弹窗）。
+2. `index.js` 是 9 行的 Host 入口，真正的 Host 逻辑拆在 `src/host/*`：在 `llm/stream` 上做零输出重试 + 询问式回退，并捕获每次 NUAA 请求的 `usage` chunk 与 `/v1/me` 额度增量做本地价格推断（可按模型覆盖高峰时段规则）；注册 5 个诊断工具与 **8 条** owner-only 的本地 HTTP 路由（ask / campus / models / models fetch+models locks / usage / prices / schedules）；
+3. Client 源码拆在 `src/client/*.cjs`，由 `scripts/build-client.mjs` 打包成单个 `client.js`（DSH 的 Client 入口）：回退弹窗 + 输入框校园状态灯（**右键**打开含模型选择 / 模型计价 / 模型设置的三标签弹窗）；模型选择页可显式拉取网关模型，模型设置页可拉取标称设置与逐模型加锁。
 
 ```text
 DSH Agent Loop
@@ -29,12 +29,15 @@ DSH Agent Loop
              └─ pi-ai adapter → https://token.nuaa.edu.cn/v1
 
 Host 其它挂载点（src/host/routes.js、tools/index.js、models.js）
-   ├─ /api/nuaa-gateway/ask、/api/nuaa-gateway/campus、/api/nuaa-gateway/models、/api/nuaa-gateway/usage、/api/nuaa-gateway/prices
+   ├─ /api/nuaa-gateway/ask、/api/nuaa-gateway/campus、/api/nuaa-gateway/models、/api/nuaa-gateway/models/fetch、/api/nuaa-gateway/models/locks、/api/nuaa-gateway/usage、/api/nuaa-gateway/prices、/api/nuaa-gateway/schedules
    ├─ nuaa_gateway_health / nuaa_gateway_route / nuaa_campus_status /
    │  nuaa_campus_diag / nuaa_campus_connect
    ├─ models.js ⇄ DSH settings：读/写 llm-pi-ai 的 providers.nuaa.models 与可选的 providers.nuaa.reasoning
+   ├─ gateway-catalog.js ⇄ GET /v1/models：显式拉取、嵌套 model_info 解析、内置+新增运行期目录
+   ├─ model-locks.js → 逐模型设置锁（可选 JSON 文件）
    ├─ pricing.js → 本地 CNY 基准价快照（由 GET /models 一并返回）
    ├─ usage.js + price-inference.js → 本地观测、/v1/me 配对与按模型/时段 NNLS 单价推断
+   ├─ price-schedules.js → 逐模型高峰时段覆盖/签名/存储（默认 profile JSON）
    └─ price-book.js → 用户记录/编辑的各时段单价表（可选 JSON 文件）
 
 DSH Web Client（client.js ← src/client/*.cjs 的生成物）
@@ -48,7 +51,7 @@ DSH Web Client（client.js ← src/client/*.cjs 的生成物）
 | 路径 | 行数 | 职责 |
 |---|---:|---|
 | `index.js` | 8 | Host 入口，只 re-export `apply`/`inject`/`__testing` |
-| `src/host/constants.js` | 63 | 网关、模型、重试/询问/缓存常量、`SELF_HEALING_CODES`、`GATEWAY_TOTAL_LIMIT`、`GATEWAY_OUTPUT_TOKEN_CAP` |
+| `src/host/constants.js` | 71 | 网关、模型、重试/询问/缓存常量、`SELF_HEALING_CODES`、`GATEWAY_TOTAL_LIMIT`、`GATEWAY_OUTPUT_TOKEN_CAP`、目录拉取超时/响应体上限 |
 | `src/host/state.js` | 48 | 模块级状态：`pendingAsks` Map、`stickyFallback` Map、缓存、`lastFallback`、`resetState` |
 | `src/host/failures.js` | 67 | `failureDetail`、`isCampusBlock`、`isRetryable`、`isSelfHealingFailure`、`explainFailure` |
 | `src/host/abort.js` | 78 | `abortedChunk`、`abortableDelay`、`isAborted` |
@@ -59,31 +62,36 @@ DSH Web Client（client.js ← src/client/*.cjs 的生成物）
 | `src/host/quota.js` | 217 | Key 解析、`gatewayAccountUrl`、`fetchGatewayAccount`、`formatResetClock`、`quotaView`、`quotaStatus` |
 | `src/host/campus.js` | 77 | `easyConnectPath`、`campusHint`、`campusStatus`、`launchCampusClient` |
 | `src/host/health.js` | 97 | `routingFacts`、`probeGateway` |
-| `src/host/models.js` | 400 | 19 个 NUAA 模型的规范目录/配置、DSH settings 读写、逐模型上限与 provider 默认档位校验、revision/STALE 处理、`NUAA_MODELS`/`nuaaModelConfig` |
+| `src/host/models.js` | 405 | 19 个 NUAA 模型的规范目录/配置、动态目录合并读写、DSH settings 读写、逐模型上限与 provider 默认档位校验、revision/STALE 处理、`NUAA_MODELS`/`nuaaModelConfig` |
+| `src/host/gateway-catalog.js` | 333 | 显式 `/v1/models` 拉取、嵌套 `model_info` 解析、内置+新增运行期目录、持久化名称注入、缺失标记、默认容量与 limits |
+| `src/host/model-locks.js` | 172 | 逐模型设置锁校验、整表替换、持久化模型名称（names）与可选 JSON 文件存储 |
 | `src/host/pricing.js` | 100 | 2026-12-14 本地基准价快照、`publicNuaaPricing`、`nuaaPricingFor`、`estimateNuaaCost` |
 | `src/host/fallback.js` | 234 | `attemptOnce`、`withFallback` 状态机 |
 | `src/host/tools/gateway-tools.js` | 177 | `nuaa_gateway_health`、`nuaa_gateway_route` 的定义 |
 | `src/host/tools/campus-tools.js` | 285 | `nuaa_campus_status/diag/connect` 的定义 |
 | `src/host/tools/index.js` | 9 | 工具注册汇总 |
-| `src/host/price-inference.js` | 425 | 时区/时段判定、带非负约束的四分量单价求解、按日期+时段分桶推断 |
+| `src/host/price-inference.js` | 439 | 时区/时段判定（支持显式覆盖规则）、带非负约束的四分量单价求解、按日期+时段分桶推断 |
+| `src/host/price-schedules.js` | 337 | 逐模型高峰时段规则校验/规范化/签名、覆盖调度簿与可选 JSON 持久化 |
 | `src/host/price-book.js` | 249 | 本机记录的各时段价格表：整表校验/原子替换、可选 JSON 文件存储 |
-| `src/host/usage.js` | 555 | 捕获 usage chunk、累计 token、配对 `/v1/me` budget_spent 增量、可选 JSON 文件存储、报告 |
-| `src/host/routes.js` | 109 | 五条 `connection.fetch` 路由（ask/campus/models/usage/prices） |
-| `src/host/plugin.js` | 45 | `llm/stream` 钩子（含用量监测包装）+ 价格表存储 + 路由 + 工具装配 |
-| `src/host/testing.js` | 135 | `__testing` 聚合导出（保持旧名字，附模型目录/settings/pricing/usage 测试缝） |
-| `src/client/constants.cjs` | 27 | ASK/CAMPUS/MODELS/USAGE/PRICE_BOOK 路径、轮询间隔、`MUTE_KEY_PREFIX`、模型选择器事件名 |
+| `src/host/usage.js` | 600 | 捕获 usage chunk、累计 token、配对 `/v1/me` budget_spent 增量、记录规则签名与跳过旧规则观测、可选 JSON 文件存储、报告 |
+| `src/host/routes.js` | 207 | 八条 `connection.fetch` 路由（ask/campus/models/models fetch+models locks/usage/prices/schedules） |
+| `src/host/plugin.js` | 72 | `llm/stream` 钩子（含用量监测包装）+ 价格表/时段规则/目录/设置锁装配 + 路由 + 工具 |
+| `src/host/testing.js` | 179 | `__testing` 聚合导出（保持旧名字，附模型目录/settings/pricing/usage/目录/锁/时段测试缝） |
+| `src/client/constants.cjs` | 31 | ASK/CAMPUS/MODELS/MODELS_FETCH/MODEL_LOCKS/USAGE/PRICE_BOOK/PRICE_SCHEDULES 路径、轮询间隔、`MUTE_KEY_PREFIX`、模型选择器事件名 |
 | `src/client/utils.cjs` | 67 | `muteKey`/`mutedUntil`/`muteFor`（按会话）、颜色/标签辅助 |
 | `src/client/fallback-gate.cjs` | 192 | 多 ask 队列的 FallbackGate 组件 + CSS |
 | `src/client/campus-chip.cjs` | 162 | CampusChip 组件（点击刷新/拉起 EasyConnect，右键打开三标签模型菜单） |
-| `src/client/model-settings.cjs` | 151 | 模型分组/筛选/toggle 纯函数、HTTP 配置保存、打开/关闭事件、返回焦点记录 |
+| `src/client/model-settings.cjs` | 218 | 模型分组/筛选/toggle 纯函数、HTTP 配置保存、网关拉取/锁读写、打开/关闭事件、返回焦点记录 |
 | `src/client/model-pricing.cjs` | 32 | 价格数字格式化、模型时段标签、默认价格模型常量 |
 | `src/client/model-usage.cjs` | 183 | 本地用量 helper：有效价、格式化、状态文案、SVG 柱高归一化、读 usage 路由 |
 | `src/client/model-price-book.cjs` | 248 | 已记录价格表草稿/校验、记录推断价、读写 prices 路由与错误文案 |
-| `src/client/model-preferences.cjs` | 91 | 模型设置草稿、范围/交叉校验、恢复目录默认值 helper |
-| `src/client/model-styles.cjs` | 150 | 用 DSH `--dsw-*` 令牌的弹窗 CSS（标签、推断图/表、可编辑价格表、设置网格） |
-| `src/client/model-picker.cjs` | 1201 | 三标签模型弹窗（选择/计价/设置，计价页含本地用量图表、时段推断表与可编辑记录价格表）、shell.overlay 挂载 |
+| `src/client/model-schedule.cjs` | 377 | 高峰时段草稿/校验/摘要/等价判断与 schedules 路由 helper |
+| `src/client/model-clock.cjs` | 239 | 24 小时钟表选择器纯 helper 与无 hooks 渲染函数 |
+| `src/client/model-preferences.cjs` | 245 | 模型设置草稿、范围/交叉校验、恢复默认、目录合并/标称设置应用/锁集合 helper |
+| `src/client/model-styles.cjs` | 220 | 用 DSH `--dsw-*` 令牌的弹窗 CSS（标签、推断图/表、可编辑价格表、设置网格、时段编辑页/钟表弹层、拉取提示/标记/锁按钮） |
+| `src/client/model-picker.cjs` | 1973 | 三标签模型弹窗（选择/计价/设置 + 计价页的高峰时段独立编辑页，含拉取模型/拉取模型设置、逐模型设置锁、本地用量图表、时段推断表与可编辑记录价格表）、shell.overlay 挂载 |
 | `src/client/plugin.cjs` | 34 | `buildClientPlugin`：三个 slot 注册 |
-| `client.js` | 2592 | 由 `scripts/build-client.mjs` 生成的客户端 bundle；**不要手改** |
+| `client.js` | 4311 | 由 `scripts/build-client.mjs` 生成的客户端 bundle（2.17.0 为 236,828 bytes）；**不要手改** |
 | `scripts/build-client.mjs` | — | 零依赖 Client 打包器；导出 `renderClientBundle(root)` |
 | `scripts/build.mjs` | — | 构建前生成 client.js，复制 `files` 到 `../dist/<artifact.dir>`，打 zip |
 | `cordis.patch.yml` | — | nuaa（19 模型 + 7 档推理）/aliyun provider、默认模型、插件行 |
@@ -139,12 +147,12 @@ DSH Web Client（client.js ← src/client/*.cjs 的生成物）
 
 - `NUAA_MODELS`：19 项 `{ id, name, vendor, contextWindow, maxTokens, input, reasoningEfforts }`；`NUAA_MODEL_IDS` 另导出 canonical 顺序。`nuaaModelConfig(model)` 只产 llm-pi-ai 的 6 个字段（`id/name/contextWindow/maxTokens/input/reasoningEfforts`），测试用它逐项比对补丁。
 - `NUAA_MODEL_LIMITS`：每模型 `{ contextWindowMax, maxTokensMax }`，来自目录标称值与 1,024,000 总上限的较小值；供 UI/后端校验，不改默认目录。`publicNuaaModels()` 给公开目录项附 `limits`。
-- `readNuaaModelState(ctx)` → `{ ok, provider, models, enabled, revision, writable, reasoning, settings, pricing }`。`enabled` 是当前 `providers.nuaa.models` 中出现的规范模型 id（canonical 顺序）；`models` 是给选择器的 19 项公开目录（含 `vendor` 供分组与 `limits`）；`settings` 对 19 个规范模型给出当前有效 `{contextWindow,maxTokens}`（已接入取条目实际值，缺失/非法时退回规范目录）；`reasoning` 读取 provider 的 `reasoning`，缺省时按 pi-ai 对支持 `off` 模型的行为报告 `off`；`pricing` 是 detached 本地快照。
-- `saveNuaaModelState(ctx, {enabled, reasoning?, settings?}, expectedRevision)`：校验非空、无重复、全为规范 id；`reasoning` 若提供必须是七档之一；`settings` 是可选的部分映射，只可指向已接入的规范模型，字段只允许 `contextWindow/maxTokens`，须为不小于 1 的安全整数且不超模型 `limits`，同时必须满足 `maxTokens < contextWindow`。非法返回 `INVALID_SETTINGS / UNKNOWN_MODEL / MODEL_NOT_ENABLED / INVALID_CONTEXT_WINDOW / INVALID_MAX_TOKENS / CONTEXT_WINDOW_TOO_LARGE / MAX_TOKENS_TOO_LARGE / MAX_TOKENS_EXCEEDS_CONTEXT / INVALID_REASONING`。
+- `readNuaaModelState(ctx, catalog?)` → `{ ok, provider, models, enabled, revision, writable, reasoning, settings, pricing }`（路由响应另带 `locks`）。无 catalog 时 `models` 为 19 项规范目录；有 catalog 时为内置 19 + 运行期网关新增模型（含 `source/gateway/gatewayMissing/limits`）。`enabled` 是当前 `providers.nuaa.models` 中出现的模型 id（目录顺序）；`settings` 对目录中每个模型给出当前有效 `{contextWindow,maxTokens}`（已接入取条目实际值，缺失/非法时退回目录默认）；`reasoning` 读取 provider 的 `reasoning`，缺省时按 pi-ai 对支持 `off` 模型的行为报告 `off`；`pricing` 是 detached 本地快照。
+- `saveNuaaModelState(ctx, {enabled, reasoning?, settings?}, expectedRevision, catalog?)`：校验非空、无重复、全为内置或当前 catalog 中已发现的新 id；`reasoning` 若提供必须是七档之一；`settings` 是可选的部分映射，只可指向已接入的规范模型，字段只允许 `contextWindow/maxTokens`，须为不小于 1 的安全整数且不超模型 `limits`，同时必须满足 `maxTokens < contextWindow`。非法返回 `INVALID_SETTINGS / UNKNOWN_MODEL / MODEL_NOT_ENABLED / INVALID_CONTEXT_WINDOW / INVALID_MAX_TOKENS / CONTEXT_WINDOW_TOO_LARGE / MAX_TOKENS_TOO_LARGE / MAX_TOKENS_EXCEEDS_CONTEXT / INVALID_REASONING`。
 - 保存流程：读取 settings descriptor；若 revision 不一致返回 `{ok:false,error:"STALE",...当前状态}`；`composeModels` 生成新的 models 数组；`settings.mutate(ns, ops, revision)` 一次提交 `[...path,"models"]=nextModels` 与（若提供）`[...path,"reasoning"]=reasoning` 两条 op，然后重新读状态返回 `saved`。已核对 DSH 0.3.0-rc.2 的 `mutate` 原生按顺序执行多个 path op、共享同一个 revision 校验。
 - `saveNuaaModelSelection(ctx, enabled, expectedRevision)` 保留为 selection-only 兼容 wrapper（调用 `saveNuaaModelState({enabled})`）。只传 `enabled` 时仍只产生一条 models op。
 - 位置解析：优先 `ctx.llm.listConfigurableProviders()` 找到 `provider === "nuaa"` 的 `settingsNs` / `settingsPath`（对 provider-row 条目 path 为 `[]`），再 `ctx.get("settings").describe()` 取对应 descriptor；找不到目录时回退扫描各 descriptor 的 `value.providers.nuaa`。
-- `composeModels`：**已勾选的模型**优先沿用当前条目（保留用户修改过的 `name/compat/input/reasoningEfforts...`），缺失的规范字段由 `nuaaModelConfig` 补齐；若设置映射给出容量字段则覆盖该模型的 `contextWindow`/`maxTokens`；**非规范的自定义模型**（用户自己在 Models 设置里加的）原样保留；未勾选的规范模型不写入。禁用后再启用仍会恢复规范默认配置（此前对隐藏模型的手工容量调整不会保留）。
+- `composeModels`：**已勾选的模型**优先沿用当前条目（保留 `compat/input/reasoningEfforts...` 等用户修改过的字段），缺失的规范字段由 `nuaaModelConfig` 补齐；若本次已从网关拉取（目录条目带 `gateway` 元数据），保存时用网关 `display_name`（去重后的有效名称）覆盖该模型的 `name`；若设置映射给出容量字段则覆盖该模型的 `contextWindow`/`maxTokens`；**非规范的自定义模型**（用户自己在 Models 设置里加的）原样保留；未勾选的目录模型不写入。禁用后再启用仍会恢复目录默认配置（此前对隐藏模型的手工容量调整不会保留）。网关新增模型写入的字段仍只有 DSH schema 的 `id/name/contextWindow/maxTokens/input/reasoningEfforts`。
 - `settings.mutate` 冲突归一为 `STALE`，其它写失败为 `SAVE_FAILED`。若没有 `settings` 服务或找不到 nuaa，GET/POST 都返回明确错误（不伪造成功）。
 - 写 settings 是 DSH 官方的 `SettingsForms` seam：它负责分层、验证、持久化与 `loader/volatile-update` 触发的 llm-pi-ai 目录刷新；本插件**不** monkeypatch `ctx.llm`/`modelController`，也不写 profile 内存。
 - 默认思考档位：`llm-pi-ai` 的 model profile schema **没有** per-model reasoning 字段；provider `reasoning` 通过 adapter 的 `modelInfo.defaultEffort` 成为每模型的默认，会话显式选择的 effort 会覆盖它。因此设置页把 `reasoning` 标为 provider 级、全部 NUAA 模型共用；没有伪造不生效的 per-model 字段。DSH `settings.mutate` 的 `reasoning` 路径在 volatile 的 `providers` 字段之下，按 schema/源码核对可写。
@@ -162,13 +170,13 @@ DSH Web Client（client.js ← src/client/*.cjs 的生成物）
 
 - **用量来源**：DSH `StreamChunk` 的 `{type:'usage', usage: TokenUsage}`。`TokenUsage` 的计数互斥：`inputTokens` 是未缓存输入，`cacheReadTokens` / `cacheWriteTokens` 另计，`outputTokens` 已含 `reasoningTokens`（已对照 `dsh-llm/src/types.ts` 与 pi-ai `parseChunkUsage`）。`monitorUsageStream` 只包装 NUAA provider 的流（包括 `__nuaaRetry` 重试流），在 `finish` 或流结束时把**最后一个** usage chunk 记入 meter；官方回退流不经过该包装，不会被误记为 NUAA 用量。`__nuaaProbe` 健康探测也不记录。
 - **额度配对**：`src/host/usage.js` 的 meter 在插件加载与请求开始时如基线缺失/超过 30s 会异步读取 `/v1/me`；请求结束后 250ms（可重试）再读；`budget_spent` 增量与自上次读取以来按模型累计的 token 向量合并成一条观测。只有同一批次只有一个模型、没有跨日期/时段分界、增量 > 0 时才形成观测；混合模型、`/v1/me` 周期重置（`budget_reset_at` 变化或 spent 回退）、零增量（重试仍为 0）都会丢弃并计入 `monitor.dropped`，不会写成零价/错配观测。`monitor.unattributedCost` 记录没有本地待配对用量时的正增量（可能来自共享 Key 的其它客户端）。
-- **观测记录**：只保存 `{model, at, firstAt, requests, input, cacheRead, cacheWrite, output, cost, mixedPeriods}`；不保存 prompt、响应、请求头或 API Key。默认只在进程内存中保留最近 14 天、最多 2000 条；插件行可选配置 `usageStorePath` 可写入本地 JSON 文件（原子 rename、损坏/版本不符则忽略，写失败只报告 `lastStoreError`，不影响流）。
-- **单价求解**（`src/host/price-inference.js`）：每条观测是一条线性方程 `cost = (input*p_in + cacheRead*p_cr + cacheWrite*p_cw + output*p_out) / 1e6`。对每个模型按 `Asia/Shanghai` 本地日期 + 模型 `schedule` 时段分桶（只有 `deepseek-v4.1-flash` 目前声明工作日 09:00–12:00、14:00–18:00 ×2；其它模型为「全天」；跨时段批次的 `mixedPeriods` 观测不参与求解）。在每个桶内：
+- **观测记录**：只保存 `{model, at, firstAt, requests, input, cacheRead, cacheWrite, output, cost, mixedPeriods, scheduleKey?}`；`scheduleKey` 是记录时生效计价规则的稳定签名（旧文件缺省按基准签名处理），不保存 prompt、响应、请求头或 API Key。默认只在进程内存中保留最近 14 天、最多 2000 条；插件行可选配置 `usageStorePath` 可写入本地 JSON 文件（原子 rename、损坏/版本不符则忽略，写失败只报告 `lastStoreError`，不影响流）。
+- **单价求解**（`src/host/price-inference.js`）：每条观测是一条线性方程 `cost = (input*p_in + cacheRead*p_cr + cacheWrite*p_cw + output*p_out) / 1e6`。对每个模型按 `Asia/Shanghai` 本地日期 + 有效时段规则分桶（基准为 `pricing.js` 快照：只有 `deepseek-v4.1-flash` 声明工作日 09:00–12:00、14:00–18:00 ×2，其余为「全天」；可用 §3.9 自定义覆盖；跨时段批次的 `mixedPeriods` 观测不参与求解）。`periodForSchedule`/`periodForModel`/`inferPriceBuckets({schedule})` 支持显式规则，未传入时保持基准行为；`scheduleKey` 与当前规则不一致的非混合观测计入 `skippedStaleSchedules` 并从推断与公开观测中排除，恢复基准后旧基准观测重新可用。在每个桶内：
   - 只把 token sum > 0 的分量作为活动列（所以没有缓存写入 token 时 `cacheWrite` 为 `null`，不是伪造的 0）；
   - 活动列归一化后先算秩；秩 < 活动列数 → `status:'underdetermined'`、`prices` 全 `null`、`needed = 活动列数 − 秩`，绝不给伪唯一价格；
   - 满秩时枚举活动列的所有非空子集求带非负约束的最小二乘（列归一化 + 正规方程 + 部分主元高斯消元），取残差最小的子集；`status`：`ok` / `boundary`（有分量被压到 0）/ `inconsistent`（`maxResidualCny > 3e-6`，仍返回拟合价但 UI 警告）；同时报告 `rmseCny/maxResidualCny/rank/samples/predictedCost/observedCost/warnings`。
   - 因为按「本地日期 + 时段」分桶，峰谷价差与跨天调价不会混在同一个解里；但这只是**短期**推断：价格改了要重新累计，`/v1/me` 只有 6 位小数、共享 Key、失败请求计费与动态折扣都会污染样本。UI 必须写「推断价不是账单；以 /v1/me 实扣为准」。
-- **HTTP**：`GET /api/nuaa-gateway/usage` 返回 `{ok, generatedAt, currency:'CNY', unitTokens:1e6, timeZone, note, monitor, items}`；每个 item 含 `id/requests/totals/observations/buckets/skippedMixedPeriods`；`monitor` 含基线、待确认批次、最近错误、`unattributedCost`、`dropped` 计数与是否持久化。GET 本身只读、不发额度请求；配对由 meter 在请求后的异步读取完成（UI 可重新 GET 看最新报告）。路由仍是 owner-only。
+- **HTTP**：`GET /api/nuaa-gateway/usage` 返回 `{ok, generatedAt, currency:'CNY', unitTokens:1e6, timeZone, note, monitor, items}`；每个 item 含 `id/requests/totals/observations/buckets/skippedMixedPeriods/skippedStaleSchedules`；`skippedMixedPeriods` 含跨规则变更的待配对批次，`skippedStaleSchedules` 为旧规则下已记录的非混合观测数。`monitor` 含基线、待确认批次、最近错误、`unattributedCost`、`dropped` 计数与是否持久化。GET 本身只读、不发额度请求；配对由 meter 在请求后的异步读取完成（UI 可重新 GET 看最新报告）。路由仍是 owner-only。
 
 ### 3.7 本地记录价格表（2.15.0）
 
@@ -178,6 +186,22 @@ DSH Web Client（client.js ← src/client/*.cjs 的生成物）
 - HTTP：`GET /api/nuaa-gateway/prices` 返回 `{ok,currency,unitTokens,persistent,lastStoreError,updatedAt,note,entries}`；`POST {entries:[...]}` 成功 `200` 返回同一快照，非法 `400 {ok:false,error,message,index?,field?}`。仍是 owner-only exact route，沿用 DSH 的权限边界。
 - Client `model-price-book.cjs`：可编辑草稿（金额为字符串）、`parsePriceInput`（留空 → `null`，非负数字）、`validatePriceDrafts`（逐行中文错误 + 解析后的 Host 形状）、`recordBucketPrice`（按 model + slot 匹配：已有则更新，否则新增；写入推断日期/样本备注与模型 schedule 说明；所有推断单价为 null 时返回不可记录）、`readPriceBook` / `writePriceBook`、错误文案映射。
 - `model-picker.cjs` 计价页：本地费用试算卡已删除；推断单价表每行新增「记录价格」按钮（欠定无唯一价时禁用）；「已记录的价格」表可新增/删除记录，编辑模型、时段、时段说明、未缓存输入/缓存读取/缓存写入/输出（含思考）四项单价与备注，点「保存价格表」整表原子保存（与模型页脚的主保存按钮相互禁用）；行内校验，非法时保存禁用；显示已记录条数、持久化状态/仅内存、最后保存时间与存储错误。界面明确记录只是本机用户记录，不是账单；以 `/v1/me` 实扣为准。最下方基准价快照保留为只读参考。
+
+### 3.8 网关目录拉取、名称更新、持久化与设置锁（2.16.0～2.16.3）
+
+- `src/host/gateway-catalog.js`：`gatewayModelsUrl` 构造 `gatewayBase + /models`（仅 http/https）；`fetchGatewayModels` 用 `resolveGatewayKey` 取 Key、Bearer 认证、`family:4`、10s 超时与 4 MiB 响应上限，错误码 `NO_KEY / BAD_BASE_URL / TIMEOUT / HTTP <status> / BAD_JSON / BAD_RESPONSE / RESPONSE_TOO_LARGE / EMPTY_CATALOG`。`parseGatewayModels` 读取 `{data:[{id, model_info:{display_name,vendor,context_window,max_tokens,input_modalities}}]}`；容量只接受正安全整数；模态过滤为 DSH 的 `text`/`image` 并始终包含 `text`；无效/重复条目跳过。
+- `createGatewayCatalog(options?)` 每个 `plugin.apply` 创建一个实例；`options.names` 是启动时从锁文件读到的持久化名称：内置模型在无本次 raw 时用该名称（`nameFromGateway=true`），不再直接用规范硬编码名；`seedNames(map)` 用于从 DSH settings 回填已保存名称，只补充锁文件中缺失的 id，不覆盖锁文件或本次网关返回的名称；`refresh` 成功后把网关新增模型追加到内置 19 之后（保留首次发现顺序），内置模型保留 vendor/默认容量/input/7 档思考，但有效 `name` 改为网关 `display_name`（重名追加 id），附加 `gateway` 元数据；保存时 `composeModels` 对 `nameFromGateway` 的模型覆盖 `name`，网关未返回的模型保持原名；新增模型默认 `contextWindow = min(标称, 272144)`、`maxTokens = min(标称, 131072, contextWindow - 1)`，`limits` 用标称值（缺失回退默认）；本次未返回的模型保留并标记 `gatewayMissing`。目录快照只在当前插件运行期保留；`readNuaaModelState`/`saveNuaaModelState` 接受可选 catalog，只有当前 catalog 中的新 id 才能保存；无 catalog 调用保持原 19 模型行为。`names()` 返回当前有效名称 map（按锁文件上限过滤），供 `/models/fetch` 成功后写入锁文件。
+- `src/host/model-locks.js`：`createModelLockBook({store?})` 的 `snapshot()` 返回 `{ok,ids,names,persistent,lastStoreError,updatedAt,namesUpdatedAt,note}`；`replace(ids)` 校验字符串数组、trim、去重、单 id ≤200、最多 500 条，未知 id 允许；非法返回 `INVALID_LOCKS` 且不改变旧值；`replaceNames(map)` 校验 id→名称并写入同一个文件，`nameMap()` 供启动注入；`createFileModelLockStore(path)` 原子 rename、version=1、损坏忽略；`defaultModelLockStorePath(env, home)` 按 `DSH_PROFILE_DIR`、`~/.dsh` 顺序给出默认路径；插件行 `modelLockStorePath` 显式指定路径，`false` 关闭持久化仅内存，未配置时默认持久化。锁只阻止自动/批量替换，不禁止手动编辑；不含 prompt/响应/Key。
+- `plugin.js`：先创建 `lockBook`（读取默认/指定文件里的 ids + names），再 `createGatewayCatalog({ names: lockBook.nameMap() })`；`models.js` 的 `readNuaaModelState` / `saveNuaaModelState` 读取 DSH settings 的 `providers.nuaa.models[].name` 并调用 `catalog.seedNames(...)` 回填；`routes.js` 的 `/models/fetch` 成功调用 `catalog.refresh` 后立即 `locks.replaceNames(catalog.names())`，因此刷新名称即持久化；启动时 `readNuaaModelState` 的 `models[].name` 已使用文件或 DSH settings 名称，无需再请求网关。
+- 路由：`POST /api/nuaa-gateway/models/fetch` 调用 `catalog.refresh`，成功返回 `{ok:true, fetchedAt, summary, ...readNuaaModelState(ctx, catalog), locks}`；`GET/POST /api/nuaa-gateway/models/locks` 读写整表；现有 `/api/nuaa-gateway/models` 的 GET/POST 响应附加 `locks` 快照。失败不改变旧目录/设置/锁。
+
+### 3.9 自定义高峰时段规则（2.17.0）
+
+- **语义**：每个基准价格模型可在本地覆盖高峰时段；无覆盖时使用 `pricing.js` 的基准 `schedule`。自定义覆盖形状 `{factor, slots:[{days,start,end}]}`，`factor` 为有限数字且 `> 1`（默认 2，所有自定义时段共用）；`days` 为 1–7 的非空唯一数组；时间规范为 `HH:MM`，开始 `00:00–23:59`、结束 `00:01–24:00`（`24:00` 仅作结束），要求结束晚于开始且同一天内不重叠（相邻允许、不支持跨午夜，可拆两天）；`slots` 最多 64 个，空数组表示该模型全天无高峰。有效窗口由自定义槽展开为 `{days,start,end,factor}`，供 `periodForModel`/`inferPriceBuckets` 使用；时区固定 `Asia/Shanghai`。规则只影响本机推断分桶与记录时段说明，**不改变网关实际计费**。
+- **签名与旧观测**：`scheduleSignature` 对规范化有效窗口排序序列化后做 SHA-256 截断得到 `scheduleKey`（等价规则同签名）。`usage.js` 的待配对条目和观测记录批次生效签名；规则变化后旧规则非混合观测保留在总用量与存储中，但不参与新规则推断，报告新增 `skippedStaleSchedules`，旧规则混合批次计入 `skippedMixedPeriods`；恢复基准规则后旧基准签名观测重新可用。旧版本文件缺 `scheduleKey` 的观测按基准签名处理。
+- **`src/host/price-schedules.js`**：`validateScheduleOverride`、`baselineScheduleFor`、`effectiveScheduleFor`、`scheduleSignature`、`defaultPriceScheduleStorePath`、`createFilePriceScheduleStore`、`createPriceScheduleBook({store?, now?})`。调度簿 `snapshot()` 返回 `{ok,timeZone,persistent,lastStoreError,updatedAt,note,items}`，每项 `{id,baseline,custom,effective,customized,updatedAt}`；`set(model, override|null)` 校验后更新并尽力写盘，非法/未知模型不改变旧值；`effectiveFor(id)` 给 meter 返回 `{schedule,key}`。文件形状 `{version:1,updatedAt,overrides:{modelId:{factor,slots,updatedAt}}}`，原子 rename、损坏/非法单条忽略；写失败保留内存并报告 `lastStoreError`。默认路径 `<DSH_PROFILE_DIR>/nuaa-gateway-price-schedules.json`，无环境变量回退 `~/.dsh/nuaa-gateway-price-schedules.json`；插件行 `priceScheduleStorePath` 覆盖路径，`false` 关闭持久化仅内存；不含 prompt/响应/Key。
+- **路由**：owner-only `GET /api/nuaa-gateway/schedules` 返回调度簿快照；`POST {model, schedule}` 中 `schedule` 为覆盖对象或 `null`（恢复默认），成功 200 返回快照并附带 `model/item`，校验失败 400 `{ok:false,error,message,field?,index?}` 且不改变旧覆盖；写盘失败仍 200 并带 `lastStoreError`。`plugin.js` 将调度簿注入 `createUsageMeter({scheduleFor})` 与 `registerRoutes`，`testing.js` 导出测试缝，`test/fixtures/host.mjs` 默认关闭该文件持久化。
+- **Client**：`model-schedule.cjs` 负责按天草稿（`draftFromSchedule`）、星期选择/增删范围/复制/校验/合并跨天同时间段、与基准等价判断、摘要与 `readPriceSchedules`/`writePriceSchedule`；`model-clock.cjs` 提供 24 小时制钟表（12 小时表盘 + 上午/下午 + 分钟表盘/输入，结束可 `24:00`）的纯渲染。`model-picker.cjs` 在计价页顶部与基准价快照每行提供高峰时段入口，点击后隐藏三标签并显示独立「时段调整」页（非空时段、逐日行内错误、实时生效预览、恢复默认、保存时段、保存中禁用关闭/切页）；`Escape` 依次关闭钟表层→编辑页→弹窗，焦点返回入口，`Tab` 沿用最外层弹窗陷阱。保存后更新本地调度簿、刷新用量并提示旧规则观测不再参与；失败留在编辑页显示原因。
 
 ## 4. Host 模块与回退状态机
 
@@ -228,7 +252,7 @@ DSH Web Client（client.js ← src/client/*.cjs 的生成物）
 
 ## 5. HTTP 路由与多 ask 协议
 
-`routes.js` 在 `ctx.inject(['connection'], …)` 中通过 `connection.fetch.register` 注册五条 exact Fetch 路由，`requestBody:'buffered'`（ask/campus/models/prices 支持 `GET`/`POST`；usage 为 `GET`）：
+`routes.js` 在 `ctx.inject(['connection'], …)` 中通过 `connection.fetch.register` 注册八条 exact Fetch 路由，`requestBody:'buffered'`（ask/campus/models/models locks/prices/schedules 支持 `GET`/`POST`；usage 为 `GET`；models fetch 为 `POST`）：
 
 | 路由 | 请求 | 响应 |
 |---|---|---|
@@ -236,11 +260,16 @@ DSH Web Client（client.js ← src/client/*.cjs 的生成物）
 | `/api/nuaa-gateway/ask` | POST `{ id, action }` | `action` 归一化为 `cancel \| fallback \| fallback-sticky`；找到就结算并返回 `200 {ok:true,action}`；否则 `409 {ok:false,error:'stale'}` |
 | `/api/nuaa-gateway/campus` | GET / POST `{action:'status'}` | `campusStatus`（campus verdict + easyConnect + quota，带 `cached` 字段） |
 | `/api/nuaa-gateway/campus` | POST `{action:'connect'}` | `launchCampusClient`：已校内 `already`；否则启动 EasyConnect，立即返回 `started`/`alreadyRunning`/`error`。**只等校园探测，不查额度**，响应里没有 `quota` 字段（额度由 GET 轮询另取） |
-| `/api/nuaa-gateway/models` | GET | `readNuaaModelState(ctx)`：`{ok, provider:'nuaa', models[19]（含 limits）, enabled[...], revision, writable, reasoning, settings{19}, pricing{...}}`，或 `{ok:false,error}`（`SETTINGS_UNAVAILABLE` / `PROVIDER_NOT_FOUND` 等） |
-| `/api/nuaa-gateway/models` | POST `{ enabled: string[], revision?: number, reasoning?: 'off'\|'minimal'\|'low'\|'medium'\|'high'\|'xhigh'\|'max', settings?: Record<id,{contextWindow?:number,maxTokens?:number}> }` | 调 `saveNuaaModelState`：成功 `200`；空/未知/非法/越界（含 output≥context）`400`；revision 冲突 `409 {ok:false,error:'STALE', ...当前状态}`；settings 不可用 `503`；写失败 `500`。请求体不是对象或没有 `enabled` 数组一律 `400 INVALID_REQUEST`。省略 `reasoning/settings` 保留当前值；只传 `{enabled}` 时仍只有一条 models 写 op |
+| `/api/nuaa-gateway/models` | GET | `readNuaaModelState(ctx, catalog)`：`{ok, provider:'nuaa', models[19+新增]（含 limits/gateway/source）, enabled[...], revision, writable, reasoning, settings{...}, pricing{...}, locks}`，或 `{ok:false,error}`（`SETTINGS_UNAVAILABLE` / `PROVIDER_NOT_FOUND` 等） |
+| `/api/nuaa-gateway/models` | POST `{ enabled: string[], revision?: number, reasoning?: 'off'\|'minimal'\|'low'\|'medium'\|'high'\|'xhigh'\|'max', settings?: Record<id,{contextWindow?:number,maxTokens?:number}> }` | 调 `saveNuaaModelState`（可含当前 catalog 新 id）：成功 `200` 且带 `locks`；空/未知/非法/越界（含 output≥context）`400`；revision 冲突 `409 {ok:false,error:'STALE', ...当前状态}`；settings 不可用 `503`；写失败 `500`。请求体不是对象或没有 `enabled` 数组一律 `400 INVALID_REQUEST`。省略 `reasoning/settings` 保留当前值；只传 `{enabled}` 时仍只有一条 models 写 op |
+| `/api/nuaa-gateway/models/fetch` | POST | 调用 `catalog.refresh(ctx, config)`，成功 `200` 返回 `{ok:true, fetchedAt, summary:{gatewayCount,catalogTotal,added,missing,ignored}, ...readNuaaModelState(ctx,catalog), locks}`；`NO_KEY`/`BAD_BASE_URL` 400，上游/解析/超时 502，settings 不可用 503；失败不改变旧目录/设置/锁 |
+| `/api/nuaa-gateway/models/locks` | GET | `lockBook.snapshot()`：`{ok, ids, persistent, lastStoreError, updatedAt, note}` |
+| `/api/nuaa-gateway/models/locks` | POST `{ ids: string[] }` | 整表校验后替换；成功 `200` 返回新快照；非法/非数组 `400 {ok:false,error:'INVALID_LOCKS',message}` 且不改变旧锁；未知 id 允许 |
 | `/api/nuaa-gateway/usage` | GET | `meter.report()`：`{ok:true, generatedAt, currency, unitTokens, timeZone, note, monitor, items}`；没有 meter 时返回空报告。只读、不主动请求额度、不写 settings、不打印 Key |
 | `/api/nuaa-gateway/prices` | GET | `priceBook.snapshot()`：`{ok,currency,unitTokens,persistent,lastStoreError,updatedAt,note,entries}`；默认内存，可选 `priceStorePath` 文件持久化；不打印 Key |
 | `/api/nuaa-gateway/prices` | POST `{ entries: [...] }` | 校验整表后原子替换；成功 `200` 返回新快照；非法 `400 {ok:false,error,message,index?,field?}` 且不改变旧表；非对象 / 缺少 `entries` 数组返回 `400 INVALID_ENTRIES` |
+| `/api/nuaa-gateway/schedules` | GET | `scheduleBook.snapshot()`：`{ok,timeZone,persistent,lastStoreError,updatedAt,note,items:[{id,baseline,custom,effective,customized,updatedAt}]}`；默认读/写 profile JSON，可配置 `priceScheduleStorePath`（`false` 仅内存）；不打印 Key |
+| `/api/nuaa-gateway/schedules` | POST `{ model, schedule }` | `schedule` 为 `{factor,slots:[{days,start,end}]}` 或 `null`（恢复默认）；成功 `200` 返回快照并附 `model/item`；非法模型/规则 `400 {ok:false,error,message,field?,index?}` 且不改变旧覆盖；写盘失败仍 200 并带 `lastStoreError` |
 
 - `ask.js`：`state.pendingAsks` 是 `Map<id, ask>`。每个 ask 有 `claim()`、`promote()`、`settle(action)`、3s 未领取计时器；领取后只有队首进入 60s 答案计时，`settle` 只删除自己的 id、清计时器、移除 AbortSignal 监听，然后 `promote()` 下一个已领取的队首。`pendingAskViews()` 对每个 ask 调用 `claim()` 后返回快照；`pendingAskTimerState()` 仅供测试。不可退回“所有 pending ask 同时开始 60s 计时”（否则排在后面的 ask 可能在未展示前超时）。
 - `settleAsk(id, action)`：仅在 `fallback-sticky` 且 `sessionKey !== ''` 时写 `state.stickyFallback.set(sessionKey, now+30min)`；`cancel` settle 为 `'cancel'`，其它为 `'fallback'`。
@@ -324,8 +353,8 @@ DSH 的 Client 模块系统要求每个包一个 `client.js` 入口；因此源�
 
 - `ModelPickerMount` 注册在 `shell.overlay`（id `nuaa-model-picker`，order 960）。它只监听 `nuaa-gateway:open-models`；关闭时返回 `null`，打开时挂 `ModelDialog`。使用 shell overlay 而不是原生 `conversation.input.model.pane`，这样弹窗不受 240px 详情 pane 宽度限制。`createModelPicker` 还导出 `ModelDialog` 供无 DOM 的 hooks 桩渲染测试使用；插件实际只注册 `ModelPickerMount`。
 - `DIALOG_TABS`：`models/模型选择`、`pricing/模型计价`、`settings/模型设置`。对话框标题「NUAA 模型」，`role=tablist` / `role=tab` / `role=tabpanel`，选中 tab 为 `aria-selected=true`，左右/Home/End 切页（通过 tab refs 移动焦点）；开启始终在第 1 页。
-- `ModelDialog` 挂载时：领取 `takePendingReturnFocus()`，把焦点放到 `role="dialog"` 的容器（加载完成且焦点仍在容器上时移到搜索框）。`GET /api/nuaa-gateway/models` 一次取回 `models/enabled/revision/writable/reasoning/settings/pricing`；`applyServerState` 写 React 状态并用 `model-preferences.settingsDraft` 生成字符串草稿（支持暂时空值编辑）。
-- 第 1 页「模型选择」：沿用 `groupModelsByVendor(filterModels(models, query))` 的 19 项 vendor 分组 checkbox、筛选、全选/清空/已接入 x/y；`toggleModelId` 保持 canonical 顺序；至少保留一个。搜索匹配 name/id/vendor（大小写不敏感子串）。
+- `ModelDialog` 挂载时：领取 `takePendingReturnFocus()`，把焦点放到 `role="dialog"` 的容器（加载完成且焦点仍在容器上时移到搜索框）。`GET /api/nuaa-gateway/models` 一次取回 `models/enabled/revision/writable/reasoning/settings/pricing/locks`；`applyServerState` 写 React 状态并用 `model-preferences.settingsDraft` 生成字符串草稿（支持暂时空值编辑），同时初始化设置锁状态。
+- 第 1 页「模型选择」：沿用 `groupModelsByVendor(filterModels(models, query))` 的 vendor 分组 checkbox、筛选、全选/清空/已接入 x/y；`toggleModelId` 保持 canonical 顺序；至少保留一个。搜索匹配 name/id/vendor（大小写不敏感子串）。新增「拉取模型」按钮：`fetchGatewayCatalog()` → `mergeCatalogState` 保留当前选择与未保存草稿，追加网关新模型（默认不勾选，已在 Host settings 中的自动勾选），保留缺失模型并标记；只更新状态并显示提示，点保存后才写入 DSH。
 - 第 2 页「模型计价」：顶部有「查看模型」select（驱动本地监测与推断表）与「刷新用量」按钮；进入该页时读取 `GET /api/nuaa-gateway/usage`（请求失败显示在页内，不阻断模型保存/其它页）；对话框就绪时读取 `GET /api/nuaa-gateway/prices`。「本地监测推断」区：
   - 显示监测来源（内存/文件）、额度基线、已记录观测数、待确认请求、`/v1/me` 错误、未归属消费与跳过的不可归属批次数（`model-usage.cjs` 格式化）；
   - 对所选模型显示累计请求/tokens/额度增量/平均有效价；
@@ -335,12 +364,14 @@ DSH 的 Client 模块系统要求每个包一个 `client.js` 入口；因此源�
   - 推断表每行右侧有「记录价格」按钮（该时段无有限推断分量时禁用）：把当前模型、时段标签、四项推断单价（未观测分量为 `null`）、模型 schedule 说明与「日期 · 推断 · 样本数」备注记录到下方「已记录的价格」表；相同模型 + 时段标签再次记录会更新已有行并在 `POST /api/nuaa-gateway/prices` 保存。
   - 「已记录的价格」表：可新增/删除记录，编辑模型 select、时段、时段说明、未缓存输入/缓存读取/缓存写入/输出（含思考）四项单价（留空表示未记录）与备注；行内校验错误；「保存价格表」整表 POST，非法时禁用；显示已记录条数、本地文件持久化/仅本次 DSH 运行内保存、最后保存时间、存储错误与成功提示。
   - 最下方保留只读「基准价快照（只读参考）」表（19 项 + deepseek-v4.1-flash 高峰时段说明）；原本地费用试算已删除。记录表与快照不发外网请求，不清空模型选择草稿。
-- 第 3 页「模型设置」：顶部 provider 级「默认思考档位」select（七档），下面按已接入模型列两列数字输入 `上下文长度` / `最大输出`、搜索、逐行「恢复默认」与页脚「恢复全部默认」。`validateSettingsDraft` 检查正整数、`limits`（来自目录标称上限）和 `maxTokens < contextWindow`；错误显示在行下并让保存禁用。只列已接入模型，未接入需回到第 1 页勾选。界面明确「DSH 0.3.0-rc.2 的默认档位是 provider 级、所有 NUAA 模型共用」；没有 per-model default effort。
-- 共享保存：页脚在模型选择页是「全选 / 清空 / 已接入 x/y」，设置页是「恢复全部默认 / 已接入 x/y」，计价页是「价格表为本机记录 · 实际以 /v1/me 为准」；右侧始终「取消 / 保存」（保存中/价格表保存中禁用）。价格表有独立的「保存价格表」按钮，不走模型 settings 保存。`canSave` 要求 phase=ready、writable、非保存中、`enabled.length>0` 且 `validation.ok`。保存调用 `writeModelConfig({enabled, reasoning, settings: validation.values}, revision)`，即一个 POST 同时提交可见性、默认档位与逐模型设置；成功发 `nuaa-gateway:models-changed` 后关闭；`STALE` 用响应里的最新状态重载（草稿重置）并提示；其它错误显示在弹窗内。`writable=false` 时编辑控件禁用并有只读提示。
-- 键盘/可访问性：`role="dialog"` + `aria-modal` + `aria-labelledby`；Escape 关闭（IME 组合输入中不关闭；保存中不可关闭）；Tab/Shift+Tab 在弹窗内所有可用 button/input/select 间循环（querySelector 过滤 disabled）；关闭/成功卸载后把焦点还给打开前的按钮；tab 支持方向/Home/End；checkbox/inputs/selects 有中文 aria-label；遮罩点击可关闭（保存中除外）。
+  - 高峰时段编辑页：进入计价页时额外读取 `GET /api/nuaa-gateway/schedules`（失败显示行内错误与重试）；顶部所选模型时段按钮与基准价快照每行时段文字都可打开**独立编辑页**（隐藏三标签与主保存按钮，保留弹窗头部）。页面有返回按钮、模型名/id、当前规则、说明文字、高峰倍率输入、周一至周日切换按钮（`aria-pressed`）、每个已选星期的时段面板（每天可增删多个 `开始–结束` 时段，起点/终点为钟表触发器；支持复制该天到其他已选星期、删除、`+ 添加时段`）、实时生效预览与行内错误。点击钟表触发打开页内固定弹层：开始/结束时间在 24 小时制钟面上分两步选小时与分钟（12 小时表盘 + 上午/下午切换，分钟表盘 5 分钟刻度 + 数字输入，结束额外有 `24:00（当天结束）` 快捷按钮）；确定后回写，取消/Escape 不改值并恢复焦点。未选任何星期保存为无高峰规则；选中的星期无时段/时间不完整/重叠/倍率 ≤1 时禁止保存；`恢复默认时段` 标记提交 `schedule:null`；保存中禁用关闭、返回、切页、价格表与模型设置操作；保存成功返回计价页、更新本地调度簿、刷新用量并提示旧规则观测不再参与。编辑页标题聚焦，关闭/保存后焦点回到原入口。
+- 第 3 页「模型设置」：顶部 provider 级「默认思考档位」select（七档），下面按已接入模型列两列数字输入 `上下文长度` / `最大输出`、搜索、逐行「恢复默认」与页脚「恢复全部默认」。`validateSettingsDraft` 检查正整数、`limits`（来自目录标称上限）和 `maxTokens < contextWindow`；错误显示在行下并让保存禁用。只列已接入模型，未接入需回到第 1 页勾选。界面明确「DSH 0.3.0-rc.2 的默认档位是 provider 级、所有 NUAA 模型共用」；没有 per-model default effort。新增「拉取模型设置」按钮：先合并目录（不覆盖草稿），再用 `applyFetchedSettings` 把网关标称 `context_window/max_tokens` 填入已接入且未锁定的模型；未锁定草稿直接覆盖并提示；`max_tokens >= context_window` 钳制为 `context_window - 1`；缺失/无标称值跳过；提示计数与标称≠硬顶。
+- 设置锁：每个已接入模型行有「锁定/已锁定」按钮（`aria-pressed`），调用 `POST /api/nuaa-gateway/models/locks` 整表保存；锁只阻止拉取设置/恢复全部默认/行内恢复默认的自动替换，手动输入仍可用；设置页显示已锁定数量、是否文件持久化与存储错误。
+- 共享保存：页脚在模型选择页是「全选 / 清空 / 已接入 x/y」，设置页是「恢复全部默认 / 已接入 x/y」，计价页是「价格表为本机记录 · 实际以 /v1/me 为准」；右侧始终「取消 / 保存」（保存中/价格表保存中/拉取中/锁写入中禁用）。价格表有独立的「保存价格表」按钮，不走模型 settings 保存。`canSave` 要求 phase=ready、writable、无进行中操作、`enabled.length>0` 且 `validation.ok`。保存调用 `writeModelConfig({enabled, reasoning, settings: validation.values}, revision)`，即一个 POST 同时提交可见性、默认档位与逐模型设置；成功发 `nuaa-gateway:models-changed` 后关闭；`STALE` 用响应里的最新状态重载（草稿重置）并提示；其它错误显示在弹窗内。`writable=false` 时编辑控件禁用并有只读提示。
+- 键盘/可访问性：`role="dialog"` + `aria-modal` + `aria-labelledby`；Escape 逐层处理（IME 组合输入中不处理；先关钟表选择器，再退出时段编辑页回计价，最后才关闭弹窗；保存中不可关闭）；Tab/Shift+Tab 在弹窗内所有可用 button/input/select 间循环（querySelector 过滤 disabled）；关闭/成功卸载后把焦点还给打开前的按钮；tab 支持方向/Home/End；checkbox/inputs/selects/星期/时段/钟表按钮有中文 aria-label；遮罩点击在编辑页只返回计价页、否则关闭弹窗（保存中除外）。
 - 不再注册 `conversation.input.model.options`（原 `ModelMenuOption` 已随 v2.10.0 删除），也不注册 `conversation.input.model.pane`；DSH 模型选单里不再有「NUAA 模型 · 管理…」行。
 - 样式在 `model-styles.cjs` 中，以自写类名 + DSH `--dsw-*` token：标签条/激活下划线、推断/价格表 sticky 表头与右对齐数字、可编辑价格表输入与行内错误、设置网格（≤640px 改为两列堆叠），并沿用 `--dsw-alias-*` 背景/边框/文字/hover/primary button/focus ring。没有引入 DSH Client primitives 的运行时导入，也未改其它插件 DOM。
-- 测试：`client.mjs` 用极简 React hooks 桩（useState/useRef/useEffect/useMemo）实际渲染 `ModelDialog`，覆盖加载→方向键切到计价→价格表读取、记录推断价、编辑、保存、新增、删除→切到设置→改默认档位与逐模型上限→非法校验禁用→修正→保存 payload/关闭。**不是** DOM/浏览器测试；真实视觉、焦点恢复、IME 与多标签页刷新仍未手测。
+- 测试：`client.mjs` 用极简 React hooks 桩（useState/useRef/useEffect/useMemo）实际渲染 `ModelDialog`，覆盖加载→方向键切到计价→价格表读取、记录推断价、编辑、保存、新增、删除→切到设置→改默认档位与逐模型上限→非法校验禁用→修正→保存 payload/关闭；另有拉取模型/拉取模型设置/锁定/钳制/恢复默认跳过锁定/保存新模型 payload，以及计价页高峰时段编辑页（入口、七星期选择、空时段报错、钟表选择回写、倍率校验、保存 payload、刷新用量、自定义标记、恢复默认 `null` 与 Escape 层级）的桩渲染用例。**不是** DOM/浏览器测试；真实视觉、焦点恢复、IME 与多标签页刷新仍未手测。
 
 ## 9. 状态与生命周期（state.js）
 
@@ -375,12 +406,14 @@ DSH 的 Client 模块系统要求每个包一个 `client.js` 入口；因此源�
 | `credentials.mjs` | Key 优先级、credential 服务、baseURL、URL protocol/port、localhost http 额度请求（127.0.0.1 动态端口） |
 | `config.mjs` | 自带 YAML 子集解析 `cordis.patch.yml`：3 个 entry、默认模型 contextWindow=272144/maxTokens=131072/input 图片、4 个 1.02M 例外（contextWindow=1024000，maxTokens 仍 131072）、19 个模型与 Host 目录逐项相同、每项 7 档 reasoningEfforts、provider reasoning=high、兼容字段、aliyun、easyConnectPath 注释 |
 | `models.mjs` | 19 模型唯一 id/名称、容量上限、仅 text/image、7 档；settings.describe 读取（默认全选、子集、provider-row path=[]）；settings.mutate 保存、revision、重新启用、保留已有字段/自定义模型；模型设置 reasoning/逐模型 limits 的读取/越界拒绝/默认档位/保留字段与 provider-row；本地计价快照公式/时段；HTTP GET/POST 与状态码；Client 分组/筛选/toggle/事件/fetch helper、计价与草稿校验 helper、三标签常量 |
-| `host-surface.mjs` | 五条路由注册（usage 仅 GET）、五工具、render/并发、diag nullable schema（hasIPv6 为 boolean）、connect 无 path、route 服务缺席/会话切换 scope、四个异步工具已取消 signal 的短路、startEasyConnect 不存在 exe、campusStatus 的探针+额度结构、launchCampusClient 客户端缺失分支且响应不含额度字段、健康探测 |
+| `host-surface.mjs` | 八条路由注册（usage 仅 GET、models/fetch 仅 POST）、五工具、render/并发、diag nullable schema（hasIPv6 为 boolean）、connect 无 path、route 服务缺席/会话切换 scope、四个异步工具已取消 signal 的短路、startEasyConnect 不存在 exe、campusStatus 的探针+额度结构、launchCampusClient 客户端缺失分支且响应不含额度字段、健康探测 |
 | `fallback.mjs` | IMAGE/CONTEXT 透传、注入 483 重试/确认校外/重试耗尽、尝试次数、取消、无 finish 合成、回退已输出失败记 failed、投影/孤儿 tool/textOnly |
 | `ask.mjs` | pendingAsks Map 并发、队首 60s 计时/下一个 promote、AbortSignal、HTTP GET/POST 多 ask 与 sticky、stale 409、无 session sticky |
-| `client.mjs` | client.js 与源码一致、VM 沙箱三个 slot（overlay/input.left）、右键状态灯打开选择器/左键不打开、按会话静音、颜色/额度标签、三标签 ModelDialog 的 React hooks 桩渲染（加载/方向键切页/读取 usage 与 prices、SVG 柱状图、时段推断表/欠定提示/刷新、试算区已删除、记录推断价/编辑价格表/保存/新增/删除、设置校验/保存 payload/关闭） |
+| `client.mjs` | client.js 与源码一致、VM 沙箱三个 slot（overlay/input.left）、右键状态灯打开选择器/左键不打开、按会话静音、颜色/额度标签、三标签 ModelDialog 的 React hooks 桩渲染（加载/方向键切页/读取 usage 与 prices、SVG 柱状图、时段推断表/欠定提示/刷新、试算区已删除、记录推断价/编辑价格表/保存/新增/删除、设置校验/保存 payload/关闭；拉取模型/拉取模型设置/锁定/钳制/恢复默认跳过锁定/保存新模型 payload；计价页高峰时段独立编辑页/星期选择/钟表选择/校验/保存/恢复默认/Escape 层级） |
 | `usage.mjs` | Client 用量 helper；Asia/Shanghai 时区与高峰/平时/全天；NNLS 四分量/未观测列为 null/共线欠定/噪声 inconsistent；按日期+时段分桶与跨时段排除；meter 基线/配对/混合模型丢弃/周期重置/零增量重试丢弃；usage chunk 透传且只记最后一条；JSON 文件存储往返/损坏忽略；插件到 `GET /api/nuaa-gateway/usage` 的 127.0.0.1 端到端配对 |
 | `price-book.mjs` | Host 价格表校验/生成 ID/原子拒绝未知模型/负价/空时段/重复 ID；文件存储往返/损坏忽略/不含 Key；`/api/nuaa-gateway/prices` GET/POST 与 400；`priceStorePath` 跨 Host 实例；Client 草稿解析/校验、记录推断价 upsert/不覆盖欠定、读写 helper |
+| `price-schedules.mjs` | Host 规则校验/规范化/重叠/24:00/空规则；有效规则与签名；调度簿覆盖/恢复/非法不改旧值；文件默认路径/往返/损坏/写失败/不含 Key；`/schedules` GET/POST 与 400；`priceScheduleStorePath` 跨实例与 `false`；自定义规则分桶；meter 规则签名跳过旧观测并在恢复默认后重新可用；Client 草稿/复制/等价校验、钟表 helper 与 schedules HTTP helper |
+| `catalog.mjs` | 嵌套 model_info 解析；127.0.0.1 假 /v1/models 传输/401/483/坏 JSON/无 Key；目录合并/缺失/再次拉取；动态目录 read/save 新模型/自定义模型保留；锁 JSON 校验/往返/写失败（含 `names` 名称持久化与启动注入）；默认锁路径（`DSH_PROFILE_DIR`/`~/.dsh`）、DSH settings 名称回填不覆盖锁文件、未配置默认持久化与 `false` 仅内存；/models/fetch、/models/locks、/models 响应带锁与 `modelLockStorePath` 跨实例；Client 合并/应用/锁定/钳制与 fetch/locks helper |
 | `build.mjs` | package files、engines/scripts、locale 五工具、文档存在、artifact 名、dist 野生产物、构建脚本与 bundle 脚本 |
 | `live.mjs` | 只有 `SMOKE_LIVE=1` 且有 `NUAA_GATEWAY_KEY` 时才访问真实 `/v1/me` 与 `/v1/models`，并断言 19 个内置 id 都在目录 |
 
@@ -407,6 +440,7 @@ DSH 的 Client 模块系统要求每个包一个 `client.js` 入口；因此源�
 | `window.__ModuleLoader__.load({id,factory(require)})`、`ctx.slots.inject/register` | DSH Client 模板；`shell.overlay`/`conversation.input.left` 由 `dsh-client-ui-layout`、`dsh-client-ui-conversation` 声明 | 生成 bundle 只注册三个 slot（overlay 两个、input.left 一个）；v2.10.0 起不再使用 `conversation.input.model.options`（其 locked/dismiss/openPane props 曾核对自 `dsh-client-ui-model-selection`） |
 | `settings.describe()/mutate()` + `llm.listConfigurableProviders().settingsNs/settingsPath` | `dsh-settings/src/index.ts:304,370`、`dsh-api-settings-controller/src/models.ts:20`、`dsh-llm-pi-ai/src/index.ts:180-204` | 读取 nuaa provider 当前 models/reasoning；`mutate` 的 ops 数组在同一 revision 校验内顺序执行；本插件写 `['providers','nuaa','models']` 与可选 `['providers','nuaa','reasoning']`（或 provider-row 的空 path）；不 monkeypatch DSH 内部方法 |
 | `reasoningEfforts` 与 provider `reasoning`；pi-ai `thinkingFormat: deepseek` | `dsh-llm-pi-ai/src/catalog.ts:76-87,820-891`、`src/adapter.ts:423-479`、pi-ai `api/openai-completions.js:622-633` | 7 档键为 DSH schema 允许的集合；`off`→`thinking.type=disabled`，其它→`enabled` + `reasoning_effort`；provider 初始 high，可经设置改为七档之一；`modelInfo.defaultEffort` 来自它的字段，schema 无 per-model reasoning 默认 |
+| 模型条目 schema（`id/name/contextWindow/maxTokens/input/reasoningEfforts/compat`） | `dsh-llm-pi-ai/src/config.ts:357-376` | 网关新增模型只写这些字段；DSH 没有设置锁字段，锁不能写进 `providers.nuaa.models`，改存 Host 可选 JSON 文件 |
 | `dsh-compaction-basic` 阈值公式 & `agent/request-error` 只处理 `CONTEXT_WINDOW_EXCEEDED` | `dsh-compaction-basic/src/config.ts:68-217`、`src/index.ts:240-282` | 插件透传该 code；contextWindow=272144 使阈值约 75536 |
 | `deepseek-official` adapter 合并 `options.system` 与历史 system | `dsh-llm-deepseek/src/serialize.ts:151` | 支持回退切换通知 |
 | `engines.dsh` SemVer | dsh-doc `references/dsh-version.md` | `^0.3.0-rc.2` 以运行版本 0.3.0-rc.2 为下界 |
@@ -421,12 +455,15 @@ DSH 的 Client 模块系统要求每个包一个 `client.js` 入口；因此源�
 - **安全**：spawn 必须走 `startEasyConnect`（挂 error 监听）；工具不接受任意 exe 路径；`/api` 路由依赖 DSH owner-only。
 - **探测预算**：HTTPS 单次探测 `PROBE_TIMEOUT_MS=3000`、DNS 单查询 `DNS_QUERY_TIMEOUT_MS=3000`；**完整超时不重试**（只重试快速瞬时错误），DNS 与探测并发、额度与探测并发。不要把探测改回串行，也不要把超时放大到十几秒：状态灯每 30s 轮询一次，一次冷探直接决定「左键 → EasyConnect 窗口」的延迟。
 - **上下文与模型目录**：安装默认模型 `contextWindow=272144 / maxTokens=131072`；`deepseek-flash`、`deepseek-v4-pro-0813`、`deepseek/deepseek-v4-pro-0813`、`deepseek/deepseek-v4.1-flash` 的 `contextWindow=1024000`（目录标称，未逐模型实测）；其它模型仍按 `min(目录 context_window, 272144)`；全部 `maxTokens` 按 `min(目录 max_tokens, 131072)`。`src/host/models.js` 的 19 项与 `cordis.patch.yml` 必须一致（测试 `config.mjs` 会逐项比对）；改目录/上限要同步 `constants.js`、测试与文档。用户在「模型设置」中通过 profile settings 写入的 `contextWindow/maxTokens` 可在 `NUAA_MODEL_LIMITS`（目录标称与 1,024,000 的较小值）内覆盖安装默认，不改变补丁；必须保持安全整数、输出严格小于上下文。
-- **模型暴露与设置**：默认 19 个全选；UI 的「保存」只走 `ctx.settings.mutate` 一次写入 `llm-pi-ai` 的 nuaa models 与可选的 `providers.nuaa.reasoning`（带 revision）；不要用改 DSH 内部 `ctx.llm`/`modelController` 的方式过滤或设默认。未选中的规范模型必须从 provider models 消失，至少保留一个；不要丢掉用户的自定义模型或已有条目的其它字段修改。模型设置只列已接入模型；至少验证越界/非整数/输出≥上下文/未知模型/未接入模型全部拒绝且零写入。
+- **模型暴露与设置**：默认 19 个全选；UI 的「保存」只走 `ctx.settings.mutate` 一次写入 `llm-pi-ai` 的 nuaa models 与可选的 `providers.nuaa.reasoning`（带 revision）；不要用改 DSH 内部 `ctx.llm`/`modelController` 的方式过滤或设默认。未选中的规范模型必须从 provider models 消失，至少保留一个；不要丢掉用户的自定义模型或已有条目的其它字段修改。模型设置只列已接入模型；至少验证越界/非整数/输出≥上下文/未知模型/未接入模型全部拒绝且零写入。显式拉取到当前运行期 catalog 的新模型 id 允许保存；重启后需再次拉取重新发现。
+- **网关拉取与设置锁**：`gateway-catalog.js` 只在显式拉取时访问 `/v1/models`，不在模型请求中自动同步；解析嵌套 `model_info`，只保留 DSH 支持的 `text/image`，不返回 Key；目录快照仅当前运行期保留，不修改 `NUAA_MODELS`/`cordis.patch.yml`。`model-locks.js` 只存模型 id、名称映射与元数据；同一个 JSON 同时保存 `ids` 与 `names`，默认路径为 `<DSH_PROFILE_DIR>/nuaa-gateway-model-locks.json`（`modelLockStorePath` 覆盖，`false` 关闭持久化），启动时 `createGatewayCatalog({names})` 读取并优先于硬编码名；读取 `/models` 时从 DSH settings 已保存名称回填但不覆盖锁文件/网关名称；锁只阻止拉取设置/恢复默认的自动替换、不禁止手动编辑；不要把锁/名称伪造进 DSH 模型 schema。
+- **标称值与硬顶**：网关 `context_window`/`max_tokens` 是标称值；默认模型 `deepseek-v4.1-flash` 实测合计硬顶为 272144。拉取设置可以填标称值，但必须保留 `maxTokens < contextWindow` 约束与「标称值不等于实际硬顶」提示；不能把标称值写成已验证硬顶。
 - **思考档位**：`reasoningEfforts` 的键只用 DSH 0.3.0-rc.2 schema 支持的七档；`off` 的 wire 值保持 `null`（由 `thinkingFormat: deepseek` 发 disabled）；不要添加 DSH schema 不认识的 `none`/`ultra` 键；provider 初始 `reasoning: high`。默认思考档位在「模型设置」是 **provider 级**（所有模型共用；显式会话选择覆盖），不要伪造 per-model reasoning 配置或 monkeypatch DSH。
 - **Client 三标签模型菜单**：唯一入口是 `conversation.input.left` 校园/额度状态灯的**右键**（`preventDefault` 后派发 `nuaa-gateway:open-models`）；左键不得改变原行为；不要往 DSH 模型选单（`conversation.input.model.options`）或输入栏再加模型入口。弹窗三页（选择/计价/设置）共享状态和保存，用 `--dsw-*` 主题变量并且焦点在卸载时恢复；`client.js` 是生成物，`npm run build:client` 后再测试。
 - **计价边界**：本地快照只含 2026-12-14 基准价（CNY/百万 tokens）与时段，不含动态 discounts；UI 必须写「估算，以 /v1/me 为准」。更新价格时同步 Host 快照、Client helper 测试与文档快照日期。
 - **本地记录价格表边界**：`price-book.js` 只存模型 id、时段/说明、四项单价、备注与时间，不存 prompt/响应/Key；`POST /api/nuaa-gateway/prices` 必须整表校验后原子替换，非法请求不改变旧表；模型必须是 NUAA 目录 id、时段非空、单价非负或 null、至少一项单价、ID 唯一且 ≤500 条；默认仅内存，只有 `priceStorePath` 才写本地 JSON。价格表是用户记录，不是账单/实扣证据；界面/文档必须写明以 `/v1/me` 为准。
 - **本地用量/推断边界**：只记录 NUAA provider 的用量与 `/v1/me` `budget_spent` 增量；只包装 provider 流（含 `__nuaaRetry`），不要把官方回退用量算进来；`inputTokens` 是未缓存输入，`outputTokens` 已含 reasoning，不要再加。单价求解必须带非负约束、按模型按本地日期+模型 schedule 时段分桶，秩不足要返回 `underdetermined/needed` 而不是伪造唯一解；不要把推断价、零增量观测、或混合模型批次写成账单/实扣。默认不落盘；只有用户配置 `usageStorePath` 才写本地 JSON，且不得存 prompt/响应/Key。
+- **自定义高峰时段边界**：`price-schedules.js` 只保存模型 id、倍率（>1）、星期/起止时间与时间戳；规则只改变本机推断分桶与记录时段说明，不改变网关实际计价，界面/文档必须保留「以 `/v1/me` 实扣为准」。保存前整规则校验（空时段合法、每天不重叠、`24:00` 仅结束、不支持跨午夜）；非法/未知模型不覆盖旧规则。观测以生效规则签名隔离，旧规则观测不得按新规则重算；`skippedStaleSchedules` 与混合时段计数必须真实。默认持久化到 `<DSH_PROFILE_DIR>/nuaa-gateway-price-schedules.json`，`priceScheduleStorePath` 覆盖、`false` 仅内存；不得存 prompt/响应/请求头/Key。
 - **Client**：`client.js` 是生成物。修改 `src/client` 后必须 `npm run build:client`；测试会验证一致。
 - **文档**：`AGENTS.md` 是工作约定入口；每轮更新 `docs/WORKLOG.md`（追加）、`docs/HANDOFF.md`（状态）并在结构/契约变化时更新本文与 `docs/CODE-REVIEW.md`。
 

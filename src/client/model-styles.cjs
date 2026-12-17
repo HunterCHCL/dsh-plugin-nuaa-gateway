@@ -40,7 +40,10 @@ const modalCss = `
 .nuaa-models-copy{display:flex;flex-direction:column;min-width:0;flex:1;}
 .nuaa-models-name{font-size:14px;line-height:20px;color:var(--dsw-alias-label-primary);}
 .nuaa-models-id{margin-top:1px;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary);overflow-wrap:anywhere;}
+.nuaa-models-badge{display:inline-flex;align-self:flex-start;margin-top:3px;padding:1px 6px;border-radius:var(--dsw-radius-xs);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-secondary);font-size:10px;line-height:14px;white-space:nowrap;}
+.nuaa-models-badge-warn{color:var(--dsw-alias-state-error-primary);}
 .nuaa-models-message{margin:0;padding:0 24px 8px;color:var(--dsw-alias-state-error-primary);font-size:12px;line-height:18px;flex:none;}
+.nuaa-models-info{margin:0 24px 8px;padding:8px 10px;border-radius:var(--dsw-radius-sm);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px;flex:none;}
 .nuaa-models-note{margin:0;padding:8px 24px 0;color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:18px;flex:none;}
 .nuaa-models-footer{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;margin-top:8px;padding:12px 24px 20px;border-top:0.5px solid var(--dsw-alias-border-l2);flex:none;}
 .nuaa-models-footer-left{display:flex;align-items:center;flex-wrap:wrap;gap:4px 8px;}
@@ -53,6 +56,7 @@ const modalCss = `
 .nuaa-models-btn-primary{background:var(--dsw-alias-button-primary-fill);color:var(--dsw-alias-label-primary-foreground);}
 @media (hover:hover){.nuaa-models-btn-primary:hover:not(:disabled){background:var(--dsw-alias-button-primary-hover);}}
 .nuaa-models-btn-outline{box-shadow:inset 0 0 0 0.5px var(--dsw-alias-border-l3);}
+.nuaa-models-btn[aria-pressed="true"]{background:var(--dsw-alias-button-primary-fill);color:var(--dsw-alias-label-primary-foreground);}
 .nuaa-models-empty{padding:16px 8px;color:var(--dsw-alias-label-tertiary);font-size:13px;line-height:20px;}
 .nuaa-models-status{padding:16px 24px;color:var(--dsw-alias-label-tertiary);font-size:13px;line-height:20px;}
 .nuaa-models-select{box-sizing:border-box;height:32px;min-width:0;padding:0 8px;border:0.5px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-md);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);font:inherit;font-size:12px;line-height:20px;outline:none;}
@@ -65,11 +69,13 @@ const modalCss = `
 .nuaa-settings-label{color:var(--dsw-alias-label-primary);font-size:13px;line-height:18px;font-weight:500;}
 .nuaa-settings-hint{color:var(--dsw-alias-label-tertiary);font-size:11px;line-height:16px;}
 .nuaa-settings-reasoning .nuaa-models-select{flex:none;width:120px;}
-.nuaa-settings-grid{display:grid;grid-template-columns:minmax(0,1fr) 128px 128px 88px;align-items:center;gap:8px;}
+.nuaa-settings-grid{display:grid;grid-template-columns:minmax(0,1fr) 128px 128px 152px;align-items:center;gap:8px;}
 .nuaa-settings-head{padding:8px 8px 4px;color:var(--dsw-alias-label-tertiary);font-size:11px;line-height:16px;font-weight:500;}
 .nuaa-settings-numcol{width:100%;min-width:0;}
 .nuaa-settings-head .nuaa-settings-numcol{text-align:right;}
 .nuaa-settings-actioncol{justify-self:stretch;}
+.nuaa-settings-actions{display:flex;align-items:center;justify-content:flex-end;gap:4px;}
+.nuaa-settings-lock-meta{margin:0;padding:8px 24px 0;color:var(--dsw-alias-label-tertiary);font-size:11px;line-height:16px;flex:none;overflow-wrap:anywhere;}
 .nuaa-settings-item{padding:2px 0;}
 .nuaa-settings-row{padding:6px 8px;border-radius:var(--dsw-radius-md);}
 @media (hover:hover){.nuaa-settings-row:hover{background:var(--dsw-alias-interactive-bg-hover);}}
@@ -84,6 +90,10 @@ const modalCss = `
 .nuaa-price-name{display:block;color:var(--dsw-alias-label-primary);font-size:12px;line-height:16px;}
 .nuaa-price-row .nuaa-models-id{display:block;margin-top:1px;font-size:10px;line-height:14px;}
 .nuaa-price-schedule{display:block;margin-top:2px;color:var(--dsw-alias-label-tertiary);font-size:10px;line-height:14px;}
+.nuaa-price-schedule-btn{box-sizing:border-box;width:100%;padding:2px 4px;border:0.5px solid transparent;border-radius:var(--dsw-radius-xs);background:transparent;font:inherit;font-size:10px;line-height:14px;text-align:left;cursor:pointer;}
+@media (hover:hover){.nuaa-price-schedule-btn:hover:not(:disabled){border-color:var(--dsw-alias-border-l3);background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-secondary);}}
+.nuaa-price-schedule-btn:focus-visible{outline:none;border-color:var(--dsw-alias-state-business-primary);box-shadow:0 0 0 2px var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));}
+.nuaa-price-schedule-btn:disabled{opacity:.5;cursor:not-allowed;}
 .nuaa-price-number{text-align:right!important;font-variant-numeric:tabular-nums;white-space:nowrap;}
 .nuaa-pricebook-section{display:flex;flex-direction:column;gap:8px;margin-top:6px;padding:12px 0 4px;border-top:0.5px solid var(--dsw-alias-border-l2);}
 .nuaa-pricebook-meta{margin:0;color:var(--dsw-alias-label-tertiary);font-size:11px;line-height:16px;overflow-wrap:anywhere;}
@@ -132,9 +142,65 @@ const modalCss = `
 .nuaa-usage-warn-note{margin:0;color:var(--dsw-alias-state-error-primary);font-size:11px;line-height:16px;}
 .nuaa-usage-formula{margin:2px 0 0;color:var(--dsw-alias-label-tertiary);font-size:11px;line-height:16px;}
 .nuaa-usage-note{margin:0;color:var(--dsw-alias-label-tertiary);font-size:11px;line-height:16px;}
+.nuaa-schedule-entry{max-width:260px;height:auto;min-height:28px;padding:4px 8px;line-height:16px;text-align:left;white-space:normal;}
+.nuaa-schedule-page{display:flex;flex-direction:column;gap:10px;flex:1 1 auto;min-height:0;overflow-y:auto;padding:14px 24px 12px;}
+.nuaa-schedule-head{display:flex;align-items:flex-start;gap:10px;flex-wrap:wrap;}
+.nuaa-schedule-head-copy{display:flex;flex-direction:column;gap:2px;min-width:0;}
+.nuaa-schedule-title{margin:0;color:var(--dsw-alias-label-primary);font-size:15px;line-height:22px;font-weight:500;outline:none;}
+.nuaa-schedule-title:focus-visible{box-shadow:0 0 0 2px var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));border-radius:var(--dsw-radius-xs);}
+.nuaa-schedule-desc{margin:0;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px;}
+.nuaa-schedule-current{margin:0;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px;overflow-wrap:anywhere;}
+.nuaa-schedule-factor{display:flex;align-items:center;flex-wrap:wrap;gap:6px 8px;}
+.nuaa-schedule-label{color:var(--dsw-alias-label-primary);font-size:12px;line-height:18px;font-weight:500;}
+.nuaa-schedule-factor-input{width:96px;flex:none;}
+.nuaa-schedule-days{display:flex;align-items:center;flex-wrap:wrap;gap:6px;}
+.nuaa-schedule-day{box-sizing:border-box;height:30px;padding:0 11px;border:0.5px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-md);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-secondary);font:inherit;font-size:12px;line-height:18px;cursor:pointer;}
+@media (hover:hover){.nuaa-schedule-day:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary);}}
+.nuaa-schedule-day:focus-visible{outline:none;box-shadow:0 0 0 2px var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));}
+.nuaa-schedule-day-active{border-color:var(--dsw-alias-button-primary-fill);background:var(--dsw-alias-button-primary-fill);color:var(--dsw-alias-label-primary-foreground);}
+@media (hover:hover){.nuaa-schedule-day-active:hover:not(:disabled){background:var(--dsw-alias-button-primary-hover);color:var(--dsw-alias-label-primary-foreground);}}
+.nuaa-schedule-day:disabled{opacity:.5;cursor:not-allowed;}
+.nuaa-schedule-day-panel{display:flex;flex-direction:column;gap:6px;padding:8px 10px;border:0.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md);background:var(--dsw-alias-bg-layer-1);}
+.nuaa-schedule-day-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;}
+.nuaa-schedule-day-title{margin:0;color:var(--dsw-alias-label-primary);font-size:12px;line-height:18px;font-weight:500;}
+.nuaa-schedule-range{display:flex;align-items:center;flex-wrap:wrap;gap:6px;}
+.nuaa-clock-trigger{box-sizing:border-box;display:inline-flex;align-items:center;gap:5px;height:30px;min-width:112px;padding:0 8px;border:0.5px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-sm);background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary);font:inherit;font-size:12px;line-height:18px;font-variant-numeric:tabular-nums;cursor:pointer;}
+@media (hover:hover){.nuaa-clock-trigger:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover);}}
+.nuaa-clock-trigger:focus-visible{outline:none;border-color:var(--dsw-alias-state-business-primary);box-shadow:0 0 0 2px var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));}
+.nuaa-clock-trigger-active{border-color:var(--dsw-alias-state-business-primary);}
+.nuaa-clock-trigger:disabled{opacity:.55;cursor:not-allowed;}
+.nuaa-clock-icon{width:14px;height:14px;flex:none;color:var(--dsw-alias-label-tertiary);}
+.nuaa-clock-value{white-space:nowrap;}
+.nuaa-schedule-dash{color:var(--dsw-alias-label-tertiary);font-size:12px;}
+.nuaa-schedule-error{margin:0;color:var(--dsw-alias-state-error-primary);font-size:11px;line-height:16px;}
+.nuaa-schedule-preview{margin:0;padding:6px 8px;border-radius:var(--dsw-radius-sm);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-secondary);font-size:11px;line-height:16px;overflow-wrap:anywhere;}
+.nuaa-clock-layer{box-sizing:border-box;position:fixed;inset:0;z-index:1210;display:flex;align-items:center;justify-content:center;padding:24px;}
+.nuaa-clock-mask{position:absolute;inset:0;background:var(--dsw-alias-bg-mask-1);}
+.nuaa-clock-popover{box-sizing:border-box;position:relative;z-index:1;display:flex;flex-direction:column;gap:10px;width:min(286px,100%);padding:14px;border-radius:var(--dsw-radius-panel);background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary);box-shadow:var(--dsw-elevation-prominent);}
+.nuaa-clock-head{display:flex;align-items:baseline;justify-content:space-between;gap:8px;}
+.nuaa-clock-title{font-size:13px;line-height:18px;font-weight:500;}
+.nuaa-clock-preview{font-size:18px;line-height:24px;font-variant-numeric:tabular-nums;}
+.nuaa-clock-face{position:relative;width:190px;height:190px;margin:2px auto;border:0.5px solid var(--dsw-alias-border-l2);border-radius:50%;background:var(--dsw-alias-bg-layer-1);}
+.nuaa-clock-number{box-sizing:border-box;position:absolute;width:30px;height:30px;padding:0;border:0;border-radius:50%;background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:12px;line-height:30px;text-align:center;transform:translate(-50%,-50%);cursor:pointer;font-variant-numeric:tabular-nums;}
+@media (hover:hover){.nuaa-clock-number:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary);}}
+.nuaa-clock-number:focus-visible{outline:none;box-shadow:0 0 0 2px var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));}
+.nuaa-clock-number-active{background:var(--dsw-alias-button-primary-fill);color:var(--dsw-alias-label-primary-foreground);}
+@media (hover:hover){.nuaa-clock-number-active:hover{background:var(--dsw-alias-button-primary-hover);color:var(--dsw-alias-label-primary-foreground);}}
+.nuaa-clock-center{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);color:var(--dsw-alias-label-tertiary);font-size:11px;line-height:14px;pointer-events:none;}
+.nuaa-clock-controls{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;}
+.nuaa-clock-ampm{display:inline-flex;align-items:center;gap:4px;}
+.nuaa-clock-ampm-btn{box-sizing:border-box;height:26px;padding:0 8px;border:0.5px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-sm);background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:11px;line-height:18px;cursor:pointer;}
+.nuaa-clock-ampm-btn:focus-visible{outline:none;box-shadow:0 0 0 2px var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));}
+.nuaa-clock-ampm-active{border-color:var(--dsw-alias-button-primary-fill);background:var(--dsw-alias-button-primary-fill);color:var(--dsw-alias-label-primary-foreground);}
+.nuaa-clock-manual{display:flex;align-items:center;gap:6px;color:var(--dsw-alias-label-secondary);font-size:11px;line-height:16px;}
+.nuaa-clock-input{box-sizing:border-box;width:62px;height:28px;padding:0 6px;border:0.5px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-sm);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);font:inherit;font-size:12px;line-height:18px;text-align:right;outline:none;}
+.nuaa-clock-input:focus-visible{border-color:var(--dsw-alias-state-business-primary);box-shadow:0 0 0 1px var(--dsw-alias-state-business-primary);}
+.nuaa-clock-actions{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:6px;}
+.nuaa-clock-end-active{border-color:var(--dsw-alias-button-primary-fill);background:var(--dsw-alias-button-primary-fill);color:var(--dsw-alias-label-primary-foreground);}
 @media (max-width:640px){
   .nuaa-models-header,.nuaa-models-toolbar,.nuaa-models-footer,.nuaa-models-tabs{padding-left:16px;padding-right:16px;}
-  .nuaa-models-description,.nuaa-models-note,.nuaa-models-message,.nuaa-models-status,.nuaa-settings-reasoning{padding-left:16px;padding-right:16px;}
+  .nuaa-models-description,.nuaa-models-note,.nuaa-models-message,.nuaa-models-status,.nuaa-settings-reasoning,.nuaa-settings-lock-meta{padding-left:16px;padding-right:16px;}
+  .nuaa-models-info{margin-left:16px;margin-right:16px;}
   .nuaa-models-list{margin:0;padding-left:8px;padding-right:8px;}
   .nuaa-settings-head{display:none;}
   .nuaa-settings-row{grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:6px 8px;}
@@ -144,6 +210,10 @@ const modalCss = `
   .nuaa-usage-model-label{flex:1 1 180px;min-width:0;}
   .nuaa-usage-model-select{flex:1;max-width:none;min-width:0;}
   .nuaa-settings-reasoning{flex-wrap:wrap;gap:6px 12px;}
+  .nuaa-schedule-page{padding-left:16px;padding-right:16px;}
+  .nuaa-schedule-entry{max-width:none;}
+  .nuaa-schedule-range .nuaa-clock-trigger{flex:1 1 108px;}
+  .nuaa-schedule-range .nuaa-models-btn{flex:none;}
 }
 `;
 

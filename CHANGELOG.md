@@ -2,6 +2,71 @@
 
 本插件是「南航网关」的 DSH bundle：19 个 NUAA 模型 + 思考档位 + 询问式回退 + 模型可见性选择器 + 五个诊断/校园工具 + 输入框状态灯。
 
+## 2.17.0 (2026-12-17)
+
+### 新功能
+
+- **模型计价页高峰时段编辑页**：原先只读的「高峰时段」文字改为可点击入口（顶部所选模型时段按钮与基准价快照每行时段文字）。点击后在弹窗内打开独立编辑页：周一至周日多选、每天可添加多个起止时段、24 小时钟表式时间选择器（含键盘输入与 `24:00` 当天结束）、单一高峰倍率（须大于 1，默认 2）、复制某天时段到其他已选星期、实时预览、恢复默认时段。保存成功返回计价页并刷新用量；保存中禁止关闭、切页与其它保存操作；Escape 按「关闭钟表选择器 → 返回计价页 → 关闭弹窗」逐层返回。
+- **本机推断使用自定义高峰规则**：`src/host/price-schedules.js` 按模型保存自定义覆盖（否则用 2026-12-14 基准快照的 `schedule`），展开为按星期与本地 `Asia/Shanghai` 时间的时段窗口供 `price-inference.js` 分桶；空时段表示该模型全天无高峰。规则只影响本机推断分桶与记录时段的说明，**不改变网关实际计费，最终以 `/v1/me` 实扣为准**。
+- **规则变更后的历史观测**：新观测记录生效规则的稳定签名；规则变化后旧规则观测保留在总用量与存储中但不参与新规则推断，报告通过 `skippedStaleSchedules` 提示；恢复基准规则后旧基准观测重新可用。跨规则变更的待配对批次按混合时段丢弃。旧文件缺 `scheduleKey` 的观测按基准规则处理。
+- **路由与持久化**：新增 owner-only `GET/POST /api/nuaa-gateway/schedules`（整模型替换或 `schedule:null` 恢复默认，非法 400 不改旧值）。自定义规则默认写入 `<DSH_PROFILE_DIR>/nuaa-gateway-price-schedules.json`（无该变量回退 `~/.dsh/nuaa-gateway-price-schedules.json`）；插件行 `priceScheduleStorePath` 可覆盖路径，`false` 关闭持久化仅内存。只保存模型 id、倍率、星期/起止时间与时间戳，不含 prompt/响应/请求头/Key；损坏文件或非法单条覆盖忽略，写盘失败保留内存规则并报告 `lastStoreError`。
+- **Client 模块**：新增 `src/client/model-schedule.cjs`（草稿/校验/摘要/HTTP）与 `src/client/model-clock.cjs`（钟表选择器与纯渲染 helper）；`model-picker.cjs`、`constants.cjs`、`model-styles.cjs` 接入入口、独立编辑页、钟表弹层与窄屏样式；`client.js` 重新生成（236,828 bytes）。
+
+### 测试与边界
+
+- 新增 `test/cases/price-schedules.mjs` 12 条：规则校验/规范化、覆盖与签名、调度簿与恢复默认、文件/默认路径/损坏/写失败、路由 200/400、`priceScheduleStorePath` 跨实例与 `false`、自定义规则分桶、旧规则观测跳过与恢复、缺签名旧观测/旧混合批次计数、Client 草稿/钟表 helper/HTTP helper。
+- `host-surface.mjs` 改为八条路由；`client.mjs` 新增 hooks 桩用例覆盖入口、星期选择、空时段报错、钟表选择回写、倍率校验、保存 payload、刷新用量、自定义标记、恢复默认提交 `null` 与 Escape 层级。`npm test` → **143 passed / 0 failed**；`npm run build:client` 与 `node --check client.js` 通过。
+- 未验证：真实浏览器/Dsh Desktop 的钟表弹层视觉、焦点/IME/窄屏与多标签页；真实 DSH profile 的 `priceScheduleStorePath` 重启持久化与真实网关扣费下按自定义时段推断（推断价不是账单）。不得把离线 hooks/合成观测写成真实扣费或浏览器验收。
+
+## 2.16.3 (2026-12-17)
+
+### 修复
+
+- **重启 DSH 后模型名回退到硬编码名称**：此前 `modelLockStorePath` 未在 profile 插件行配置时锁与名称只在内存，重启不会保留。现在默认写入 `<DSH_PROFILE_DIR>/nuaa-gateway-model-locks.json`（无该环境变量时回退 `~/.dsh/nuaa-gateway-model-locks.json`）；显式 `modelLockStorePath` 仍优先，设为 `false` 可关闭持久化、仅保留内存。
+- **从 DSH settings 回填已保存名称**：`readNuaaModelState` / `saveNuaaModelState` 读取 profile 中 `providers.nuaa.models[].name`，通过 `seedNames` 以不覆盖锁文件/本次网关名称的方式注入目录；升级后即使尚未重新拉取，已保存到 DSH settings 的模型名也会显示。重新点一次「拉取模型」后会把全部有效名称写入默认锁 JSON。
+- **名称写入健壮性**：目录持久化名称按锁文件校验上限（id ≤200、名称 ≤300）过滤，避免超长名称导致整张 `names` 映射写入失败。
+- 测试：新增默认路径（`DSH_PROFILE_DIR` 优先、`~/.dsh` 回退）、DSH settings 名称回填且不覆盖锁文件、未配置时默认跨实例持久化与 `modelLockStorePath: false` 仅内存 3 条；`npm test` → **130 passed / 0 failed**。
+- 未验证：真实 DSH 重启后的默认锁文件路径与真实浏览器界面仍未手测；本次修复后需重启 DSH 加载新代码，并点一次「拉取模型」写入完整名称映射。
+
+## 2.16.2 (2026-12-17)
+
+### 变更
+
+- **模型名称持久化到设置锁 JSON**：沿用 `modelLockStorePath` 的同一个本地 JSON 文件，新增 `names`（模型 id → 显示名）与 `namesUpdatedAt`；`model-locks.js` 的 `createModelLockBook` 增加 `nameMap()` / `replaceNames()`，兼容旧文件（无 `names` 时按空映射处理）。`plugin.js` 启动时先读锁文件，把 `nameMap()` 传入 `createGatewayCatalog({names})`；`/api/nuaa-gateway/models/fetch` 成功后把 `catalog.names()` 写入该文件。
+- **启动即用持久化名称**：`gateway-catalog.js` 的 `builtinEntry` 在内置目录上使用持久化名称（`nameFromGateway=true`），不再直接显示硬编码名称；未拉取且文件无名称时才回退规范名称。`models.js` 的 `composeModels` 对 `nameFromGateway` 的模型在保存时覆盖 `name`。`modelLockStorePath` 未配置时仍仅在当前运行期内存。
+- 测试：`catalog.mjs` 的锁存储/HTTP 用例覆盖写名称、跨实例读名称；`createGatewayCatalog({names})` 启动名称断言。`npm test` → **127 passed / 0 failed**。
+- 未验证：真实浏览器、真实 DSH 保存后模型选单/目录刷新、真实 profile 的锁文件重启持久化、`SMOKE_LIVE=1` 整包。
+
+## 2.16.1 (2026-12-17)
+
+### 变更
+
+- **拉取模型后更新内置模型显示名**：`gateway-catalog.js` 的内置条目改为使用网关 `model_info.display_name`（重名时追加 id 区分）；`composeModels` 保存时对本次已从网关拉取的模型覆盖 `name`，其它字段与未识别的自定义模型继续保留。这样点「拉取模型」后选择页/设置页立即显示网关名称，保存后 DSH 模型目录也使用新名称；网关未返回的模型保持原名，未拉取时行为不变。
+- 测试：`catalog.mjs` fixture 增加 `deepseek-flash` 的显示名变化，覆盖解析/目录合并/read/save/Client 合并；`client.mjs` hooks 桩渲染断言拉取后列表与设置行显示新名称。`npm test` → **127 passed / 0 failed**。
+- 未验证边界同 2.16.0：真实浏览器视觉/焦点、真实 DSH 保存后模型选单/目录刷新、真实 profile 的 `modelLockStorePath` 重启持久化、`SMOKE_LIVE=1` 整包。
+
+## 2.16.0 (2026-12-17)
+
+### 新功能
+
+- **模型选择页「拉取模型」**：显式请求网关 `GET /v1/models`，读取嵌套 `model_info`（`display_name` / `vendor` / `context_window` / `max_tokens` / `input_modalities`），把网关新增模型合并进选择列表。内置 19 个模型、默认选择与未保存草稿保留；新模型默认不勾选（已在 DSH settings 中的自动勾选）；网关未返回的模型保留并标记「网关未返回」；保存仍走 `ctx.settings.mutate`。新增模型使用 7 档思考、文本/图片模态与保守默认容量，可在设置页改为网关标称值。
+- **模型设置页「拉取模型设置」**：把网关 `context_window` / `max_tokens` 标称值填入已接入且未锁定的模型输入框；未锁定草稿直接覆盖并提示；`max_tokens >= context_window` 时自动钳制为 `context_window - 1` 并计数提示；未保存前不写 DSH。界面明确提示标称值不等于实际硬顶（默认模型 `deepseek-v4.1-flash` 实测合计硬顶 272,144）。
+- **逐模型「设置锁」**：每个已接入模型的设置行可锁定/解锁；锁定后「拉取模型设置」「恢复全部默认」与该行「恢复默认」不会覆盖其上下文/最大输出，但仍可手动编辑。锁存 Host，可选插件行配置 `modelLockStorePath` 写入本地 JSON（原子 rename、损坏忽略、不含 prompt/响应/Key）；未配置时仅当前 DSH 运行期内存。设置页显示已锁定数量、是否持久化与存储错误。
+- **新增 Host 模块/路由**：`src/host/gateway-catalog.js`（/v1/models 拉取、嵌套 model_info 解析、内置+新增运行期目录、缺失标记与 limits）、`src/host/model-locks.js`（锁校验/整表替换/可选 JSON 存储）；新增 `POST /api/nuaa-gateway/models/fetch` 与 `GET/POST /api/nuaa-gateway/models/locks`；现有 `GET/POST /api/nuaa-gateway/models` 响应附加 `locks` 快照。所有路由仍为 DSH owner-only，不返回 Key。
+- **Client**：`model-settings.cjs` 增加 fetch/locks HTTP helper；`model-preferences.cjs` 增加目录合并、标称设置应用与锁集合纯函数；`model-picker.cjs` 增加两个拉取按钮、锁按钮、加载/提示/元数据与提示文案；`model-styles.cjs` 增加中性提示、网关新增/缺失标记与锁按钮样式。
+
+### 契约与未验证边界
+
+- 内置 19 个模型的名称、默认容量、4 个 1.02M 例外、默认模型 `272144 / 131072` 与 `cordis.patch.yml` 均未改变；模型计价页/基准价快照仍为内置 19 项，本次未扩展新模型计价。
+- 目录快照只在当前插件运行期保留；重启后已保存的新模型仍在 DSH settings 中，需再点一次「拉取模型」重新发现并自动勾选（锁文件配置后仍持久化）。已用本机已存 Key 对真实 `GET /v1/models` 做只读拉取验证（200，19 个模型，嵌套 `model_info` 解析成功；未打印 Key；本次无新增模型）。真实浏览器视觉/焦点/IME、真实 DSH settings 保存/重载、真实 DSH 内的拉取/锁操作与 `modelLockStorePath` 重启持久化未手测前不写成已验证。
+- `dist/` 未重新构建/打包；`client.js` 已由 `renderClientBundle` 重新生成（本机 `npm run build:client` 写 `client.js` 时遇到 EPERM，改用同一生成函数经文件工具写入，字节一致测试通过）。
+
+### 测试
+
+- 新增 `test/cases/catalog.mjs` 8 条：嵌套 model_info 解析；127.0.0.1 假 /v1/models 传输与 401/483/坏 JSON/无 Key；目录合并/缺失/再次拉取；动态目录 read/save 新模型与自定义模型保留；锁 JSON 校验/往返/写失败；/models/fetch、/models/locks、/models 响应带锁与 `modelLockStorePath` 跨实例；Client 合并/应用/锁定/钳制 helper；Client fetch/locks HTTP helper。
+- `host-surface.mjs` 更新为七条路由（`/models/fetch` 仅 POST）；`client.mjs` 新增 hooks 桩渲染用例覆盖拉取模型、拉取模型设置、锁定、钳制、恢复默认跳过锁定与保存 payload。`npm test` → **127 passed / 0 failed**；`node --check client.js` 通过；`client.js` 与源码字节一致。
+- `client.js` 重新生成（168,042 bytes）；版本 2.16.0。
+
 ## 2.15.0 (2026-12-16)
 
 ### 新功能

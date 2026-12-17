@@ -120,17 +120,16 @@ function factorLabel(factor) {
 }
 
 /**
- * Classify one instant into a pricing period for a model. The period key is
- * date + schedule slot (peak factor or base). Models without a peak schedule
- * use one all-day slot per local date.
+ * Classify one instant into a pricing period using an explicit schedule.
+ * The period key is date + schedule slot (peak factor or base). A schedule
+ * without a peak window uses one all-day slot per local date.
  */
-export function periodForModel(modelId, at, pricing = nuaaPricingFor(modelId), timeZone = USAGE_TIME_ZONE) {
+export function periodForSchedule(schedule, at, timeZone = USAGE_TIME_ZONE) {
   const parts = zonedTimeParts(at, timeZone);
   if (parts === null) return null;
-  const schedule = pricing !== null && pricing !== undefined && Array.isArray(pricing.schedule)
-    ? pricing.schedule : [];
+  const windows = Array.isArray(schedule) ? schedule : [];
   let peak = null;
-  for (const window of schedule) {
+  for (const window of windows) {
     if (!windowMatches(window, parts)) continue;
     const factor = cleanFactor(window.factor);
     if (factor === null || factor === 1) continue;
@@ -149,7 +148,7 @@ export function periodForModel(modelId, at, pricing = nuaaPricingFor(modelId), t
       minute: parts.minute,
     };
   }
-  const hasPeakSchedule = schedule.some((window) => {
+  const hasPeakSchedule = windows.some((window) => {
     const factor = cleanFactor(window?.factor);
     return factor !== null && factor !== 1;
   });
@@ -162,6 +161,17 @@ export function periodForModel(modelId, at, pricing = nuaaPricingFor(modelId), t
     hour: parts.hour,
     minute: parts.minute,
   };
+}
+
+/**
+ * Classify one instant for a model using its pricing schedule, or the
+ * override in `options.schedule` when provided (custom local peak rules).
+ */
+export function periodForModel(modelId, at, pricing = nuaaPricingFor(modelId), timeZone = USAGE_TIME_ZONE, options = {}) {
+  const schedule = options !== null && options !== undefined && Array.isArray(options.schedule)
+    ? options.schedule
+    : (pricing !== null && pricing !== undefined && Array.isArray(pricing.schedule) ? pricing.schedule : []);
+  return periodForSchedule(schedule, at, timeZone);
 }
 
 function nonNegativeNumber(value) {
@@ -375,6 +385,10 @@ export function inferPriceBuckets(modelId, observations, timeZone = USAGE_TIME_Z
   const list = Array.isArray(observations) ? observations : [];
   const groups = new Map();
   let skippedMixedPeriods = 0;
+  const baseline = nuaaPricingFor(modelId);
+  const schedule = options !== null && options !== undefined && Array.isArray(options.schedule)
+    ? options.schedule
+    : (baseline !== undefined ? baseline.schedule : []);
   for (const entry of list) {
     if (entry === null || typeof entry !== 'object') continue;
     if (entry.mixedPeriods === true) {
@@ -383,7 +397,7 @@ export function inferPriceBuckets(modelId, observations, timeZone = USAGE_TIME_Z
     }
     if (!Number.isFinite(entry.at)) continue;
     if (!(nonNegativeNumber(entry.cost) > 0)) continue;
-    const period = periodForModel(modelId, entry.at, undefined, timeZone);
+    const period = periodForSchedule(schedule, entry.at, timeZone);
     if (period === null) continue;
     let group = groups.get(period.key);
     if (group === undefined) {

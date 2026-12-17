@@ -1,11 +1,11 @@
 # NUAA 网关插件 · 部署文档
 
-- 插件名：`@local/dsh-nuaa-gateway`，版本 **2.15.0**
+- 插件名：`@local/dsh-nuaa-gateway`，版本 **2.17.0**
 - 目标 DSH：`^0.3.0-rc.2`（`package.json` 的 `engines.dsh`；本机 0.3.0-rc.2 验证）
 - 形态：DSH bundle = 补丁 + Host 插件（`src/host/*`）+ Client 插件（源码 `src/client/*`，`client.js` 为生成物）
 - 作用：19 个 NUAA 模型 + 思考档位 + 模型可见性选择器、零输出失败的原路重试 + 询问式回退、5 个诊断/校园工具、输入框校园状态/额度灯
 
-> 本文已按 2.15.0 更新。旧文档里的 `Authorization: !!js` 头、`maxTokens: 262144`、`1,000,000` 有效上下文、“四个工具”、或“nuaa 只有 deepseek-v4.1-flash、没有思考档位/选择器”的描述都已过期，请勿沿用。
+> 本文已按 2.17.0 更新。旧文档里的 `Authorization: !!js` 头、`maxTokens: 262144`、`1,000,000` 有效上下文、“四个工具”、或“nuaa 只有 deepseek-v4.1-flash、没有思考档位/选择器”的描述都已过期，请勿沿用。
 
 ## 1. 插件能力
 
@@ -19,7 +19,7 @@
 | 模型目录 | **19 个 NUAA 模型**（DeepSeek 5、GLM 4、Kimi 3、MiniMax 2、MiMo 2、混元 1、StepFun 2）；`deepseek-flash`、`deepseek-v4-pro-0813`、`deepseek/deepseek-v4-pro-0813`、`deepseek/deepseek-v4.1-flash` 的 `contextWindow = 1024000`（目录标称，未逐模型实测），其它模型为 `min(目录 context_window, 272144)`；`maxTokens = min(目录 max_tokens, 131072)`；`input` 仅为 `[text]` 或 `[text, image]`；`reasoningEfforts` 7 档 |
 | 默认模型 | `deepseek-v4.1-flash`：`contextWindow: 272144`，`maxTokens: 131072`，`input: [text, image]`；新会话的 `agent-default-model` 也是 `nuaa / deepseek-v4.1-flash`（profile 自己的默认模型若最后应用会覆盖它） |
 | 推理默认 | `providers.nuaa.reasoning: high`；`off` 经 `thinking.type=disabled` 关闭思考，其余档位用 `thinking.type=enabled` + `reasoning_effort` |
-| `insert nuaa-gateway` | `config.apiKeyEnv: NUAA_GATEWAY_KEY`，可选 `easyConnectPath` |
+| `insert nuaa-gateway` | `config.apiKeyEnv: NUAA_GATEWAY_KEY`，可选 `easyConnectPath`、`usageStorePath`、`priceStorePath`、`priceScheduleStorePath`、`modelLockStorePath`（后两者默认写入 `<DSH_PROFILE_DIR>/nuaa-gateway-*.json`；`false` 关闭持久化） |
 
 限制说明：`deepseek-v4.1-flash` 实测网关把「输入 + max_tokens」合并限制在 **272144**。DSH 0.3.x 的压缩阈值按 `contextWindow` 计算：写 1,000,000 会让压缩约 80 万 token 才触发，而输入超过约 141072 就会被网关拒绝；默认 `deepseek-v4.1-flash` 写 272144 后阈值约 75536，可先压缩再请求。2026-12-14 按用户要求，`deepseek-flash`、`deepseek-v4-pro-0813`、`deepseek/deepseek-v4-pro-0813`、`deepseek/deepseek-v4.1-flash` 改为目录标称的 **1024000**；它们的网关实际合计硬顶尚未逐模型实测，`maxTokens` 仍封顶 131072。其它模型继续用 `min(目录 context_window, 272144)` 保守封顶；`kimi-k2.7-code-highspeed` 因目录标称 256000，取 256000。不要把默认模型改回目录里标称的 1,000,000。
 
@@ -64,9 +64,9 @@ EasyConnect 不在默认位置时，在 profile 的插件行配置（用户填�
 ### 1.4 三标签模型菜单、本地计价、模型设置与思考档位
 
 - **入口与三标签**：**右键**输入框下方的校内/校外状态灯打开（左键仍是原行为：非校内时拉起 EasyConnect，其它状态刷新）；悬停提示末尾有「右键管理 NUAA 模型」。DSH 原生模型选单里不再追加「NUAA 模型 · 管理…」入口。弹窗有 **模型选择 / 模型计价 / 模型设置** 三页，共用取消/保存（保存中禁用）。
-- **模型选择（第 1 页）**：沿用按厂商分组、筛选（名称/ID/vendor）、全选、清空、取消、保存；**默认 19 个全部接入**，至少保留一个。保存走 DSH 官方设置 API：把勾选的模型目录写回 `llm-pi-ai.providers.nuaa.models`，带 revision guard（另一个页面先保存时返回冲突并重读）。已有模型的自定义字段与用户自定义模型会保留；取消勾选的规范模型从目录移除后，已在使用它的会话需要切回其它模型。
-- **模型计价（第 2 页）**：顶部选择查看模型并可「刷新用量」。进入该页会读取 `GET /api/nuaa-gateway/usage`：把本地捕获的 NUAA `usage`（未缓存输入、缓存命中读取、缓存写入、输出含思考）与 `/v1/me` 的 `budget_spent` 增量配对成观测，按模型与本地日期/时段（高峰/平时/全天）用带非负约束的最小二乘反推 CNY 每百万 tokens 的真实单价；显示有效价 SVG 柱状图、按时段推断单价表（含相对基准倍率、样本数、残差、欠定/边界/不一致状态）、监测来源/基线/错误/未归属与跳过计数。**推断价不是账单；只在短期有效；共享 Key、失败计费、6 位小数舍入、峰谷/跨天调价与动态折扣都会影响结果，最终以 `/v1/me` 实扣为准。** 默认只存内存最近 14 天/2000 条；插件行 `usageStorePath` 可开启本地 JSON 持久化（只存时间、模型、token 数、额度增量，不存 prompt/响应/Key）。推断表每个时段行可点「记录价格」写入下方「已记录的价格」表；该表可新增/删除/编辑模型、时段、时段说明、四项单价与备注，支持同一模型多个时段不同价格，整表保存到 `POST /api/nuaa-gateway/prices`；默认仅内存，插件行 `priceStorePath` 可开启本地 JSON 持久化（不含 prompt/响应/Key）。原本地费用试算已移除；最下方保留 19 个模型的 **2026-12-14 基准价快照**（只读参考，CNY / 每 1M tokens，不含动态折扣，不是实际账单）。
-- **模型设置（第 3 页）**：provider 级「默认思考档位」可选七档，作用于所有 NUAA 模型（DSH 0.3.0-rc.2 只有 provider 的 `reasoning`，**不能按模型分别设默认档位**；会话里显式选档仍会覆盖它）。下面逐个已接入模型调整 `contextWindow` 与 `maxTokens`，上限受目录标称值约束且必须 `maxTokens < contextWindow`；带搜索、行内校验、单模型/全部恢复目录默认。未接入模型需先在第 1 页勾选；保存只改目标字段，保留其它手工字段、自定义模型和其它 provider。
+- **模型选择（第 1 页）**：沿用按厂商分组、筛选（名称/ID/vendor）、全选、清空、取消、保存；**默认 19 个全部接入**，至少保留一个。新增「拉取模型」：显式请求网关 `GET /v1/models`，解析 `model_info`（`display_name`/`vendor`/`context_window`/`max_tokens`/`input_modalities`），把网关新增模型合并进列表；新模型默认不勾选（已在 DSH settings 中的自动勾选）；网关未返回的模型保留并标记；已拉取的内置模型显示名更新为网关 `display_name`（保存后 DSH 模型目录使用新名称）。拉取不直接写 DSH，点保存后才通过 `settings.mutate` 把勾选的模型目录写回 `llm-pi-ai.providers.nuaa.models`，带 revision guard（另一个页面先保存时返回冲突并重读）。已有模型的自定义字段与用户自定义模型会保留；取消勾选的规范模型从目录移除后，已在使用它的会话需要切回其它模型。新模型目录快照只在当前插件运行期保留，重启后需再次拉取重新发现。
+- **模型计价（第 2 页）**：顶部选择查看模型并可「刷新用量」。进入该页会读取 `GET /api/nuaa-gateway/usage`：把本地捕获的 NUAA `usage`（未缓存输入、缓存命中读取、缓存写入、输出含思考）与 `/v1/me` 的 `budget_spent` 增量配对成观测，按模型与本地日期/时段（高峰/平时/全天）用带非负约束的最小二乘反推 CNY 每百万 tokens 的真实单价；显示有效价 SVG 柱状图、按时段推断单价表（含相对基准倍率、样本数、残差、欠定/边界/不一致状态）、监测来源/基线/错误/未归属与跳过计数。**推断价不是账单；只在短期有效；共享 Key、失败计费、6 位小数舍入、峰谷/跨天调价与动态折扣都会影响结果，最终以 `/v1/me` 实扣为准。** 默认只存内存最近 14 天/2000 条；插件行 `usageStorePath` 可开启本地 JSON 持久化（只存时间、模型、token 数、额度增量，不存 prompt/响应/Key）。推断表每个时段行可点「记录价格」写入下方「已记录的价格」表；该表可新增/删除/编辑模型、时段、时段说明、四项单价与备注，支持同一模型多个时段不同价格，整表保存到 `POST /api/nuaa-gateway/prices`；默认仅内存，插件行 `priceStorePath` 可开启本地 JSON 持久化（不含 prompt/响应/Key）。原本地费用试算已移除；最下方保留 19 个模型的 **2026-12-14 基准价快照**（只读参考，CNY / 每 1M tokens，不含动态折扣，不是实际账单）。顶部所选模型的时段按钮与基准价快照每行「高峰时段」文字可点击打开独立**时段调整**页：周一至周日多选、每天多个起止时段（24 小时钟表选择器，结束可为 `24:00`）、统一高峰倍率（须大于 1，默认 2）、复制到其它已选星期、恢复默认与保存；规则仅影响本机推断分桶，不改变网关实际计费，保存后旧规则观测记为 `skippedStaleSchedules` 并在恢复默认后重新可用。自定义规则默认写入 `<DSH_PROFILE_DIR>/nuaa-gateway-price-schedules.json`（插件行 `priceScheduleStorePath` 覆盖路径，`false` 关闭持久化；不含 prompt/响应/Key）。
+- **模型设置（第 3 页）**：provider 级「默认思考档位」可选七档，作用于所有 NUAA 模型（DSH 0.3.0-rc.2 只有 provider 的 `reasoning`，**不能按模型分别设默认档位**；会话里显式选档仍会覆盖它）。下面逐个已接入模型调整 `contextWindow` 与 `maxTokens`，上限受目录标称值约束且必须 `maxTokens < contextWindow`；带搜索、行内校验、单模型/全部恢复目录默认。新增「拉取模型设置」：把网关标称 `context_window`/`max_tokens` 填入已接入且未锁定的模型，未锁定草稿直接覆盖并提示，`max_tokens >= context_window` 时钳制为 `context_window - 1`；未保存前不写 DSH。每个模型可点「锁定/已锁定」：锁定后拉取设置、恢复全部默认和该行恢复默认都不覆盖它，但仍可手动编辑。锁与拉取到的模型名称默认保存在 `<DSH_PROFILE_DIR>/nuaa-gateway-model-locks.json`（字段 `ids` / `names`；可用插件行 `modelLockStorePath` 覆盖路径，`false` 关闭持久化）；启动时从文件及 DSH settings 已保存的 `providers.nuaa.models[].name` 回填名称。未接入模型需先在第 1 页勾选；保存只改目标字段，保留其它手工字段、自定义模型和其它 provider。
 - **思考档位**：在 DSH 模型选单的「推理等级」（Effort）中选择 `Off / Minimal / Low / Medium / High / Xhigh / Max`，初始默认 `High`（可在第 3 页改 provider 默认）；`off` 发 `thinking.type=disabled`；其它档位发 `thinking.type=enabled` + `reasoning_effort=<对应值>`。网关还接受 `none`/`ultra`，但 DSH 0.3.0-rc.2 没有这两个键，未暴露。
 
 ### 1.5 输入框状态灯

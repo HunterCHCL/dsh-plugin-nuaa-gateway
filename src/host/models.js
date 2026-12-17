@@ -98,8 +98,6 @@ export const NUAA_MODELS = buildCatalog();
 
 /** Ids in canonical order. */
 export const NUAA_MODEL_IDS = Object.freeze(NUAA_MODELS.map((model) => model.id));
-const KNOWN_IDS = new Set(NUAA_MODEL_IDS);
-
 /** The llm-pi-ai "models" entry for one canonical model. */
 export function nuaaModelConfig(model) {
   return {
@@ -113,13 +111,25 @@ export function nuaaModelConfig(model) {
 }
 
 /** Copy the public catalog fields for an HTTP response. */
-export function publicNuaaModels() {
-  return NUAA_MODELS.map((model) => ({
-    ...model,
-    input: [...model.input],
-    reasoningEfforts: { ...model.reasoningEfforts },
-    limits: { ...NUAA_MODEL_LIMITS[model.id] },
-  }));
+export function publicNuaaModels(catalog = null) {
+  const source = catalog !== null && catalog !== undefined && typeof catalog.models === 'function'
+    ? catalog.models() : NUAA_MODELS;
+  return source.map((model) => {
+    const entry = {
+      ...model,
+      input: [...model.input],
+      reasoningEfforts: { ...model.reasoningEfforts },
+      limits: model.limits !== undefined && model.limits !== null
+        ? { ...model.limits } : { ...NUAA_MODEL_LIMITS[model.id] },
+    };
+    if (model.gateway !== undefined && model.gateway !== null) {
+      entry.gateway = {
+        ...model.gateway,
+        inputModalities: Array.isArray(model.gateway.inputModalities) ? [...model.gateway.inputModalities] : [],
+      };
+    }
+    return entry;
+  });
 }
 
 function jsonClone(value) {
@@ -206,7 +216,24 @@ function readDescriptor(ctx) {
   return { ok: true, settings, location };
 }
 
-function stateFromLocation(location) {
+/** Learn names already saved in DSH settings without overriding lock-file names. */
+function seedCatalogNames(catalog, location) {
+  if (catalog === null || catalog === undefined || typeof catalog.seedNames !== 'function') return;
+  const models = location !== null && location !== undefined && Array.isArray(location.profile.models)
+    ? location.profile.models : [];
+  const names = {};
+  for (const model of models) {
+    if (model !== null && typeof model === 'object' && typeof model.id === 'string'
+      && typeof model.name === 'string' && model.name.trim() !== '') {
+      names[model.id] = model.name;
+    }
+  }
+  if (Object.keys(names).length > 0) catalog.seedNames(names);
+}
+
+function stateFromLocation(location, catalog = null) {
+  const modelList = catalog !== null && catalog !== undefined && typeof catalog.models === 'function'
+    ? catalog.models() : NUAA_MODELS;
   const models = Array.isArray(location.profile.models) ? location.profile.models : [];
   const byId = new Map();
   for (const model of models) {
@@ -216,7 +243,7 @@ function stateFromLocation(location) {
   }
   const present = new Set(byId.keys());
   const settings = {};
-  for (const canonical of NUAA_MODELS) {
+  for (const canonical of modelList) {
     const entry = byId.get(canonical.id);
     settings[canonical.id] = {
       contextWindow: entry !== undefined && Number.isSafeInteger(entry.contextWindow) && entry.contextWindow > 0
@@ -231,8 +258,8 @@ function stateFromLocation(location) {
   return {
     ok: true,
     provider: PRIMARY_PROVIDER,
-    models: publicNuaaModels(),
-    enabled: NUAA_MODELS.filter((model) => present.has(model.id)).map((model) => model.id),
+    models: publicNuaaModels(catalog),
+    enabled: modelList.filter((model) => present.has(model.id)).map((model) => model.id),
     revision: typeof location.revision === 'number' ? location.revision : null,
     writable: true,
     reasoning,
@@ -242,10 +269,11 @@ function stateFromLocation(location) {
 }
 
 /** Describe the current model exposure selection for the picker. */
-export function readNuaaModelState(ctx) {
+export function readNuaaModelState(ctx, catalog = null) {
   const found = readDescriptor(ctx);
   if (found.ok !== true) return found;
-  const state = stateFromLocation(found.location);
+  seedCatalogNames(catalog, found.location);
+  const state = stateFromLocation(found.location, catalog);
   state.writable = found.settings.writable !== false;
   return state;
 }
@@ -266,9 +294,11 @@ function effectiveSetting(entry, canonical, field) {
  * A partial settings object is accepted; omitted fields keep the effective
  * current value from the provider entry or canonical default.
  */
-function validateModelSettings(input, enabledSet, existingModels) {
+function validateModelSettings(input, enabledSet, existingModels, models = NUAA_MODELS) {
   if (input === undefined) return { ok: true, settings: null };
   if (!isPlainObject(input)) return { ok: false, error: 'INVALID_SETTINGS' };
+  const modelList = Array.isArray(models) ? models : NUAA_MODELS;
+  const byModelId = new Map(modelList.map((model) => [model.id, model]));
   const present = new Map();
   for (const model of Array.isArray(existingModels) ? existingModels : []) {
     if (model !== null && typeof model === 'object' && typeof model.id === 'string' && !present.has(model.id)) {
@@ -277,7 +307,8 @@ function validateModelSettings(input, enabledSet, existingModels) {
   }
   const normalized = new Map();
   for (const [id, value] of Object.entries(input)) {
-    if (!KNOWN_IDS.has(id)) return { ok: false, error: 'UNKNOWN_MODEL', id };
+    const canonical = byModelId.get(id);
+    if (canonical === undefined) return { ok: false, error: 'UNKNOWN_MODEL', id };
     if (!enabledSet.has(id)) return { ok: false, error: 'MODEL_NOT_ENABLED', id };
     if (!isPlainObject(value)) return { ok: false, error: 'INVALID_SETTINGS', id };
     for (const key of Object.keys(value)) {
@@ -287,9 +318,13 @@ function validateModelSettings(input, enabledSet, existingModels) {
         return { ok: false, error: key === 'contextWindow' ? 'INVALID_CONTEXT_WINDOW' : 'INVALID_MAX_TOKENS', id, field: key };
       }
     }
-    const canonical = NUAA_MODELS.find((model) => model.id === id);
     const existing = present.get(id);
-    const limits = NUAA_MODEL_LIMITS[id];
+    const limits = canonical.limits !== undefined && canonical.limits !== null
+      ? canonical.limits
+      : (NUAA_MODEL_LIMITS[id] || {
+        contextWindowMax: canonical.contextWindow,
+        maxTokensMax: canonical.maxTokens,
+      });
     const contextWindow = value.contextWindow !== undefined
       ? value.contextWindow : effectiveSetting(existing, canonical, 'contextWindow');
     const maxTokens = value.maxTokens !== undefined
@@ -308,7 +343,9 @@ function validateModelSettings(input, enabledSet, existingModels) {
   return { ok: true, settings: normalized };
 }
 
-function composeModels(existingModels, enabledSet, settingsOverrides) {
+function composeModels(existingModels, enabledSet, settingsOverrides, models = NUAA_MODELS) {
+  const modelList = Array.isArray(models) ? models : NUAA_MODELS;
+  const knownIds = new Set(modelList.map((model) => model.id));
   const existing = Array.isArray(existingModels) ? existingModels : [];
   const byId = new Map();
   for (const model of existing) {
@@ -317,11 +354,15 @@ function composeModels(existingModels, enabledSet, settingsOverrides) {
     }
   }
   const next = [];
-  for (const canonical of NUAA_MODELS) {
+  for (const canonical of modelList) {
     if (!enabledSet.has(canonical.id)) continue;
     const base = nuaaModelConfig(canonical);
     const present = byId.get(canonical.id);
     const chosen = present === undefined ? base : { ...base, ...jsonClone(present) };
+    if (canonical.nameFromGateway === true
+      || (canonical.gateway !== undefined && canonical.gateway !== null)) {
+      chosen.name = canonical.name;
+    }
     const override = settingsOverrides instanceof Map ? settingsOverrides.get(canonical.id) : undefined;
     if (override !== undefined) {
       chosen.contextWindow = override.contextWindow;
@@ -331,7 +372,7 @@ function composeModels(existingModels, enabledSet, settingsOverrides) {
   }
   for (const model of existing) {
     if (model === null || typeof model !== 'object' || typeof model.id !== 'string') continue;
-    if (!KNOWN_IDS.has(model.id)) next.push(jsonClone(model));
+    if (!knownIds.has(model.id)) next.push(jsonClone(model));
   }
   return next;
 }
@@ -341,7 +382,10 @@ function composeModels(existingModels, enabledSet, settingsOverrides) {
  * official SettingsForms.write path handles layering, validation and the
  * loader's live reload, so no adapter internals are touched.
  */
-export async function saveNuaaModelState(ctx, input, expectedRevision) {
+export async function saveNuaaModelState(ctx, input, expectedRevision, catalog = null) {
+  const modelList = catalog !== null && catalog !== undefined && typeof catalog.models === 'function'
+    ? catalog.models() : NUAA_MODELS;
+  const knownIds = new Set(modelList.map((model) => model.id));
   const request = isPlainObject(input) ? input : undefined;
   const enabled = request !== undefined ? request.enabled : undefined;
   if (!Array.isArray(enabled) || enabled.some((id) => typeof id !== 'string')) {
@@ -350,7 +394,7 @@ export async function saveNuaaModelState(ctx, input, expectedRevision) {
   const unique = new Set(enabled);
   if (unique.size !== enabled.length) return { ok: false, error: 'INVALID_SELECTION' };
   if (enabled.length === 0) return { ok: false, error: 'EMPTY_SELECTION' };
-  for (const id of enabled) if (!KNOWN_IDS.has(id)) return { ok: false, error: 'UNKNOWN_MODEL', id };
+  for (const id of enabled) if (!knownIds.has(id)) return { ok: false, error: 'UNKNOWN_MODEL', id };
   if (expectedRevision !== undefined && expectedRevision !== null && typeof expectedRevision !== 'number') {
     return { ok: false, error: 'INVALID_REVISION' };
   }
@@ -360,13 +404,14 @@ export async function saveNuaaModelState(ctx, input, expectedRevision) {
   }
   const found = readDescriptor(ctx);
   if (found.ok !== true) return found;
+  seedCatalogNames(catalog, found.location);
   const { settings, location } = found;
   if (expectedRevision !== undefined && expectedRevision !== null && expectedRevision !== location.revision) {
-    return { ...stateFromLocation(location), writable: settings.writable !== false, ok: false, error: 'STALE' };
+    return { ...stateFromLocation(location, catalog), writable: settings.writable !== false, ok: false, error: 'STALE' };
   }
-  const configured = validateModelSettings(request.settings, unique, location.profile.models);
+  const configured = validateModelSettings(request.settings, unique, location.profile.models, modelList);
   if (configured.ok !== true) return configured;
-  const nextModels = composeModels(location.profile.models, unique, configured.settings);
+  const nextModels = composeModels(location.profile.models, unique, configured.settings, modelList);
   const path = [...location.settingsPath, 'models'];
   const operations = [{ op: 'set', path, value: nextModels }];
   if (request.reasoning !== undefined) {
@@ -379,7 +424,7 @@ export async function saveNuaaModelState(ctx, input, expectedRevision) {
     await settings.mutate(location.ns, operations, location.revision);
   } catch (error) {
     if (error !== null && typeof error === 'object' && error.code === 'SETTINGS_CONFLICT') {
-      const now = readNuaaModelState(ctx);
+      const now = readNuaaModelState(ctx, catalog);
       if (now.ok === true) return { ...now, ok: false, error: 'STALE' };
       return { ok: false, error: 'STALE' };
     }
@@ -389,7 +434,7 @@ export async function saveNuaaModelState(ctx, input, expectedRevision) {
       message: error instanceof Error ? error.message : String(error),
     };
   }
-  const after = readNuaaModelState(ctx);
+  const after = readNuaaModelState(ctx, catalog);
   if (after.ok !== true) return after;
   return { ...after, ok: true, saved: [...enabled] };
 }

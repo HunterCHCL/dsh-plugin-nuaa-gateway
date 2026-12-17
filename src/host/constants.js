@@ -67,3 +67,7 @@ export const GATEWAY_LARGE_CONTEXT_LIMIT = 1024000;
 export const GATEWAY_OUTPUT_TOKEN_CAP = 131072;
 /** Upper bound for a /me response body we are willing to buffer. */
 export const MAX_ACCOUNT_BODY_BYTES = 1024 * 1024;
+/** Timeout for the explicit gateway model catalog fetch. */
+export const GATEWAY_CATALOG_TIMEOUT_MS = 10000;
+/** Upper bound for a /models response body we are willing to buffer. */
+export const MAX_GATEWAY_CATALOG_BODY_BYTES = 4 * 1024 * 1024;

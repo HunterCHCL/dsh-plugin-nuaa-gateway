@@ -89,7 +89,7 @@ curl -s https://token.nuaa.edu.cn/v1/chat/completions \
 
 ## 3. 网关上有哪些模型
 
-2026-12-14 实测 Key 拉到的目录为 **19 个**（含带 `deepseek/` 前缀的别名）。插件的 `cordis.patch.yml` / `src/host/models.js` 已全部接入，默认全部暴露在 DSH 模型选单：
+2026-12-14 实测 Key 拉到的目录为 **19 个**（含带 `deepseek/` 前缀的别名）。插件的 `cordis.patch.yml` / `src/host/models.js` 已全部接入，默认全部暴露在 DSH 模型选单；2.16.0 起也可在模型选择页点「拉取模型」显式请求同一个 `/v1/models`，把网关新增模型合并进选择列表（保存前不写 DSH）：
 
 | 类别 | 模型 id |
 |---|---|
@@ -101,7 +101,7 @@ curl -s https://token.nuaa.edu.cn/v1/chat/completions \
 | 腾讯混元（1） | `hy:latest` |
 | 阶跃 StepFun（2） | `step-5`、`step-5-preview` |
 
-日常用 `deepseek-v4.1-flash` 就够了：模型目录标称 `context_window: 1,000,000`、`max_tokens: 384000`，但网关实际把「输入 + max_tokens」合并限制在 **272144**。插件默认把 `deepseek-v4.1-flash` 设为 `contextWindow: 272144`、`maxTokens: 131072`；2026-12-14 按用户要求，`deepseek-flash`、`deepseek-v4-pro-0813`、`deepseek/deepseek-v4-pro-0813`、`deepseek/deepseek-v4.1-flash` 这 4 个改为目录标称的 `contextWindow: 1024000`（尚未逐模型实测实际硬顶），`maxTokens` 仍为 `min(目录 max_tokens, 131072)`。其它模型按 `min(目录 context_window, 272144)` 保守封顶；`kimi-k2.7-code-highspeed` 保留标称的 256000 上下文，`step-5-preview` 输出上限为 64000。**支持图片输入的模型**已声明 `input: [text, image]`（网关报告 `input_modalities: ["image","text"]` 等；DSH 0.3.0-rc.2 只接受 text/image，不接收 audio/video/file）。
+日常用 `deepseek-v4.1-flash` 就够了：模型目录标称 `context_window: 1,000,000`、`max_tokens: 384000`，但网关实际把「输入 + max_tokens」合并限制在 **272144**。插件默认把 `deepseek-v4.1-flash` 设为 `contextWindow: 272144`、`maxTokens: 131072`；2.16.0 的「拉取模型设置」会填入网关标称值（如 1,000,000 / 384,000），保存前可手动改小，标称值不等于实际硬顶；2026-12-14 按用户要求，`deepseek-flash`、`deepseek-v4-pro-0813`、`deepseek/deepseek-v4-pro-0813`、`deepseek/deepseek-v4.1-flash` 这 4 个改为目录标称的 `contextWindow: 1024000`（尚未逐模型实测实际硬顶），`maxTokens` 仍为 `min(目录 max_tokens, 131072)`。其它模型按 `min(目录 context_window, 272144)` 保守封顶；`kimi-k2.7-code-highspeed` 保留标称的 256000 上下文，`step-5-preview` 输出上限为 64000。**支持图片输入的模型**已声明 `input: [text, image]`（网关报告 `input_modalities: ["image","text"]` 等；DSH 0.3.0-rc.2 只接受 text/image，不接收 audio/video/file）。
 
 每个 nuaa 模型还声明了 DSH 能识别的 `reasoningEfforts: off/minimal/low/medium/high/xhigh/max`，默认 `reasoning: high`；在 DSH 模型选单的「推理等级」里选择。网关的 `none`/`ultra` 没有对应 DSH 档位键，未接入。
 

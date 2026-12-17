@@ -20,8 +20,10 @@ const cases = [
   ['8. Client bundle 与交互辅助', await import('./cases/client.mjs')],
   ['9. 本地用量监测与真实单价推断', await import('./cases/usage.mjs')],
   ['10. 本地记录价格表', await import('./cases/price-book.mjs')],
-  ['11. 清单、文档与构建', await import('./cases/build.mjs')],
-  ['12. 真实网关（SMOKE_LIVE=1 才跑）', await import('./cases/live.mjs')],
+  ['11. 网关目录拉取、动态模型与设置锁', await import('./cases/catalog.mjs')],
+  ['12. 模型计价高峰时段规则', await import('./cases/price-schedules.mjs')],
+  ['13. 清单、文档与构建', await import('./cases/build.mjs')],
+  ['14. 真实网关（SMOKE_LIVE=1 才跑）', await import('./cases/live.mjs')],
 ];
 
 for (const [title, module] of cases) {

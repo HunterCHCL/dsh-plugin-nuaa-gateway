@@ -260,3 +260,46 @@
 - **安全/边界**：`/prices` 仍经 `connection.fetch.register` owner-only exact route；Host 仅接收结构化 JSON，不存 prompt/响应/Key；非法 POST 返回 400 且不改变旧表；未改动 settings 写入路径、DSH 内部字段、模型暴露或客户端入口。
 - **回归**：新增 `test/cases/price-book.mjs` 7 条；`host-surface.mjs` 改五条路由；`models.mjs` 更新 Client 计价 helper 断言；`client.mjs` hooks 桩更新为「试算区不存在 + 价格表读取/记录推断价/编辑/保存/新增/删除」。`npm test` → **118 passed / 0 failed**，exit 0；`npm run build:client` 后 client.js 与源码字节一致。
 - **未验证**：真实浏览器/Dsh Desktop 的新表交互/视觉/焦点/IME/窄屏与多标签页、真实 profile 的 `priceStorePath` 持久化、`SMOKE_LIVE=1` 整包均未手测；hooks 桩不是 DOM 测试。价格表是用户记录，不是账单或实扣证据。
+
+## 14. 2.16.0 网关拉取模型/设置与逐模型设置锁（2026-12-17）
+
+本轮没有新增/关闭 F-01～F-18，是按用户新需求增加显式网关拉取与设置锁；F-10 的取消语义、自愈透传与 owner-only 路由边界保持不变。
+
+- **用户请求**：模型选择页增加「拉取模型」、模型设置页增加「拉取模型设置」，从网关拉取当前模型与上下文长度；不影响原有功能，方便用户自定义上下文长度；每个模型增加「设置锁」，锁定后对应设置不会被自动替换。
+- **确认决策**：拉取模型合并网关新模型并允许接入（新模型默认不勾选；已在 DSH settings 中的自动勾选；网关未返回的保留并标记）；拉取设置填网关标称值，未锁定草稿直接覆盖并提示，`max_tokens >= context_window` 钳制为 `context_window - 1`；锁只防自动替换、不禁止手动编辑；锁存 Host 可选 JSON（`modelLockStorePath`），未配置仅内存；内置 19 默认目录与计价页不变。
+- **Host 实现**：新增 `src/host/gateway-catalog.js`（显式 `/v1/models` 拉取、嵌套 `model_info` 解析、内置+新增运行期目录、缺失标记与 limits）与 `src/host/model-locks.js`（锁校验/整表替换/可选 JSON 存储）。`models.js` 的 read/save/validation/compose 接受可选 catalog；只有当前运行期 catalog 中的新 id 才能保存，写出的新模型字段仍只有 DSH schema 允许的 6 项；无 catalog 调用保持原 19 模型行为。新增 `POST /api/nuaa-gateway/models/fetch`、`GET/POST /api/nuaa-gateway/models/locks`，现有 `/models` 响应附加 `locks`；全部 owner-only，不返回 Key。
+- **Client 实现**：`model-settings.cjs` 增加 fetch/locks HTTP helper；`model-preferences.cjs` 增加目录合并、标称设置应用、锁定跳过与钳制纯函数；`model-picker.cjs` 增加两个拉取按钮、每行设置锁、提示与锁元数据；`model-styles.cjs` 增加中性提示/网关标记/锁按钮样式；`client.js` 由 `renderClientBundle` 重新生成（168,042 bytes）。
+- **安全/边界**：不伪造 DSH 模型 schema 字段（无锁字段），不 monkeypatch DSH；新模型/设置/锁都只由显式按钮触发，不在模型请求中自动同步；锁文件只存模型 id 与元数据，不含 prompt/响应/Key；网关标称值不等于实际硬顶（默认模型 272144），界面保留提示。
+- **回归**：新增 `test/cases/catalog.mjs` 8 条；`host-surface.mjs` 改七条路由；`client.mjs` 新增拉取/锁 hooks 桩渲染用例；`npm test` → **127 passed / 0 failed**；`node --check client.js` 通过；`client.js` 与源码字节一致。
+- **验证/未验证**：已用本机已存 Key 对真实 `GET /v1/models` 做只读拉取（200，19 个模型，嵌套 `model_info` 解析成功；未打印 Key；本次无新增模型）。**未验证**：真实浏览器视觉/焦点/IME/多标签页、真实 DSH settings 保存/重载与目录刷新、真实 DSH 里的拉取/锁操作、真实 profile 的 `modelLockStorePath` 重启持久化、`SMOKE_LIVE=1` 整包。目录快照不落盘，重启后需再点「拉取模型」重新发现已保存的新模型。
+
+## 15. 2.16.1 拉取后更新内置模型显示名（2026-12-17）
+
+- **用户反馈**：拉取模型后名称和之前一样；确认 2.16.0 只给新增模型使用网关 `display_name`，内置 19 个保留规范名称。按用户要求改为显式拉取后也更新内置模型显示名。
+- **实现**：`gateway-catalog.js` 的 `builtinEntry` 使用网关 `display_name` 作为有效 `name`（重名追加 id）；`models.js` 的 `composeModels` 对本次已拉取的模型保存时覆盖 `name`；网关未返回的模型保持原名，未拉取时行为不变。其它字段（`compat/input/reasoningEfforts` 等）与未识别自定义模型继续保留。
+- **回归**：`catalog.mjs` fixture 增加 `deepseek-flash` 的显示名变化，覆盖解析/目录合并/read/save/Client 合并；`client.mjs` hooks 桩断言行/列表显示新名称。`npm test` → **127 passed / 0 failed**。
+- **未验证**：同 2.16.0；真实 DSH 保存后模型选单/目录刷新未手测。
+
+## 16. 2.16.2 模型名称持久化到设置锁 JSON（2026-12-17）
+
+- **用户请求**：模型名称持久保存；抓取模型名称后写入之前保存设置锁的 JSON 文件；每次启动从文件读取，不直接使用硬编码值。
+- **实现**：`model-locks.js` 的同一个 `modelLockStorePath` JSON 增加 `names`（id→显示名）与 `namesUpdatedAt`，增加 `nameMap()`/`replaceNames()`，兼容无 `names` 的旧文件；`plugin.js` 启动先建 lockBook 再以 `nameMap()` 初始化 `createGatewayCatalog({names})`；`/models/fetch` 成功后 `locks.replaceNames(catalog.names())` 写回文件；`gateway-catalog.js` 的 `builtinEntry` 使用持久化名称并标 `nameFromGateway`，`models.js` 的 `composeModels` 据此覆盖保存的 `name`。
+- **回归**：`catalog.mjs` 覆盖名称写锁文件/跨 Host 实例读名称/`createGatewayCatalog({names})`；`npm test` → **127 passed / 0 failed**。
+- **未验证**：同 2.16.0；真实 DSH profile 的 `modelLockStorePath` 重启持久化与模型选单刷新未手测。
+
+## 17. 2.16.3 修复重启后模型名回退硬编码（2026-12-17）
+
+- **用户反馈**：重启 DSH 后模型名仍显示硬编码值，而不是之前获取并保存的名称。
+- **根因**：本机 profile 未配置 `modelLockStorePath`，2.16.2 的锁/名称因此只在内存，profile 下也没有锁 JSON 文件；同时插件不会从 DSH settings 已保存的 `providers.nuaa.models[].name` 回填名称。
+- **实现**：`model-locks.js` 增加 `defaultModelLockStorePath` / `MODEL_LOCK_STORE_FILE_NAME`；`plugin.js` 未配置路径时默认写 `<DSH_PROFILE_DIR>/nuaa-gateway-model-locks.json`（无环境变量回退 `~/.dsh/...`），显式路径优先、`false` 仅内存。`gateway-catalog.js` 增加 `seedNames`（只补缺失、不覆盖锁文件或本次网关名称）并按锁文件上限过滤；`models.js` 的 read/save 从 DSH settings 回填已保存名称；`test/fixtures/host.mjs` 默认注入 `modelLockStorePath: false` 隔离测试。
+- **回归**：`catalog.mjs` 新增 3 条（默认路径、settings 回填/优先级、默认持久化跨实例与 `false` 仅内存）；`npm test` → **130 passed / 0 failed**。
+- **未验证**：真实 DSH 重启后的默认锁文件写入与真实浏览器界面未手测；升级后需重启 DSH，并点一次「拉取模型」写入完整名称映射。
+
+## 18. 2.17.0 模型计价高峰时段编辑页（2026-12-17）
+
+- **用户请求（已确认范围）**：把「模型计价」页只读的计价高峰时段识别文字改为点击打开的独立编辑页；页面需要周一至周日选择与每天钟表形式的时段选择。确认调整对象是**影响本机推断分桶的模型高峰时段规则**，不是「已记录的价格」表的自由文本备注。
+- **Host**：新增 `price-schedules.js`：规则校验（倍率有限且 >1、星期 1–7 非空唯一、`HH:MM`、`24:00` 仅作结束、同日不重叠、≤64 槽、空时段合法）、稳定签名、`createPriceScheduleBook` 与默认 profile JSON 存储；`price-inference.js` 抽出 `periodForSchedule` 并让 `inferPriceBuckets` 接受显式规则；`usage.js` 记录批次 `scheduleKey`、旧规则观测计入 `skippedStaleSchedules` 并从推断/图表排除、跨规则混合批次计入 `skippedMixedPeriods`；`routes.js` 增加 owner-only `GET/POST /api/nuaa-gateway/schedules`；`plugin.js` 装配 `priceScheduleStorePath`（默认 profile JSON，`false` 仅内存）并注入 meter；`testing.js` 导出测试缝；插件夹具默认关闭该持久化。
+- **Client**：新增 `model-schedule.cjs` 与 `model-clock.cjs`；`model-picker.cjs` 增加顶部与基准表入口、独立编辑页（七星期、逐日多时段、24 小时钟面两步选择、倍率、复制、行内校验、实时预览、恢复默认、保存与刷新用量）；Escape 按「钟表弹层→编辑页→弹窗」层级；`model-styles.cjs` 与 `constants.cjs` 同步。`client.js` 由 `npm run build:client` 重新生成（236,828 bytes）。
+- **契约边界**：规则只影响本机推断与记录时段说明，不改变网关实际扣费；界面与文档保留「以 `/v1/me` 实扣为准」。旧规则观测不按新规则重算；恢复默认规则后可重新使用。文件只保存模型 id、倍率、星期/起止时间与时间戳，不含 prompt/响应/请求头/Key。
+- **验证**：新增 `test/cases/price-schedules.mjs` 12 条；更新 `host-surface.mjs`（八条路由）与 `client.mjs`（新 hooks 桩用例）；`npm test` → **143 passed / 0 failed**；`npm run build:client` 与 `node --check client.js` 通过。
+- **未验证**：真实浏览器/Dsh Desktop 的钟表弹层视觉、焦点/IME/窄屏与多标签页；真实 DSH profile 的 `priceScheduleStorePath` 重启持久化；真实网关扣费下按自定义时段推断（推断价不是账单）。hooks 桩不是 DOM/浏览器验收。

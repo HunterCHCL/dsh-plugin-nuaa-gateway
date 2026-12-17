@@ -11,7 +11,9 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { nuaaPricingFor } from './pricing.js';
+import {
+  baselineScheduleFor, scheduleSignature,
+} from './price-schedules.js';
 import {
   USAGE_TIME_ZONE, inferPriceBuckets, periodForModel,
 } from './price-inference.js';
@@ -90,6 +92,7 @@ function sanitizeObservation(raw) {
   if (input + cacheRead + cacheWrite + output <= 0) return null;
   const first = Number(raw.firstAt);
   const requests = toCount(raw.requests);
+  const scheduleKey = typeof raw.scheduleKey === 'string' ? raw.scheduleKey.trim() : '';
   return {
     model,
     at,
@@ -101,6 +104,7 @@ function sanitizeObservation(raw) {
     output,
     cost: roundMoney(cost),
     mixedPeriods: raw.mixedPeriods === true,
+    scheduleKey: scheduleKey.slice(0, 80),
   };
 }
 
@@ -190,6 +194,26 @@ export function createUsageMeter(options = {}) {
   const store = options.store !== undefined
     && options.store !== null && typeof options.store.save === 'function'
     ? options.store : null;
+  const scheduleFor = typeof options.scheduleFor === 'function' ? options.scheduleFor : null;
+
+  function currentRules(modelId) {
+    if (scheduleFor !== null) {
+      try {
+        const resolved = scheduleFor(modelId);
+        if (resolved !== null && resolved !== undefined && Array.isArray(resolved.schedule)) {
+          return {
+            schedule: resolved.schedule,
+            key: typeof resolved.key === 'string' && resolved.key !== ''
+              ? resolved.key : scheduleSignature(resolved.schedule),
+          };
+        }
+      } catch (error) {
+        // Fall back to the baseline schedule when a resolver fails.
+      }
+    }
+    const fallback = baselineScheduleFor(modelId);
+    return { schedule: fallback, key: scheduleSignature(fallback) };
+  }
 
   let observations = [];
   if (store !== null && typeof store.load === 'function') {
@@ -321,6 +345,7 @@ export function createUsageMeter(options = {}) {
       output: entry.output,
       cost: delta,
       mixedPeriods: entry.mixedPeriods === true,
+      scheduleKey: typeof entry.scheduleKey === 'string' ? entry.scheduleKey : '',
     };
     observations.push(observation);
     prune();
@@ -382,7 +407,7 @@ export function createUsageMeter(options = {}) {
     if (entry === undefined) {
       entry = {
         requests: 0, input: 0, cacheRead: 0, cacheWrite: 0, output: 0,
-        bucketKey: null, mixedPeriods: false,
+        bucketKey: null, mixedPeriods: false, scheduleKey: '',
       };
       pending.models.set(modelId, entry);
     }
@@ -391,10 +416,13 @@ export function createUsageMeter(options = {}) {
     entry.cacheRead += normalized.cacheRead;
     entry.cacheWrite += normalized.cacheWrite;
     entry.output += normalized.output;
-    const period = periodForModel(modelId, when, nuaaPricingFor(modelId), timeZone);
+    const rules = currentRules(modelId);
+    const period = periodForModel(modelId, when, { schedule: rules.schedule }, timeZone);
     const key = period === null ? 'unknown' : period.key;
     if (entry.bucketKey === null) entry.bucketKey = key;
     else if (entry.bucketKey !== key) entry.mixedPeriods = true;
+    if (entry.scheduleKey === '') entry.scheduleKey = rules.key;
+    else if (entry.scheduleKey !== rules.key) entry.mixedPeriods = true;
     pending.requests += 1;
     pending.firstAt = Math.min(pending.firstAt, when);
     pending.lastAt = Math.max(pending.lastAt, when);
@@ -431,10 +459,26 @@ export function createUsageMeter(options = {}) {
         totals.cost += entry.cost;
       }
       totals.cost = roundMoney(totals.cost);
-      const inference = inferPriceBuckets(model, list, timeZone);
-      const publicObservations = list.slice(-chartPoints).map((entry) => {
+      const rules = currentRules(model);
+      const baselineKey = scheduleSignature(baselineScheduleFor(model));
+      let skippedStaleSchedules = 0;
+      let staleMixedPeriods = 0;
+      const active = [];
+      for (const entry of list) {
+        const entryKey = typeof entry.scheduleKey === 'string' && entry.scheduleKey !== ''
+          ? entry.scheduleKey : baselineKey;
+        if (entryKey !== rules.key) {
+          if (entry.mixedPeriods !== true) skippedStaleSchedules += 1;
+          else staleMixedPeriods += 1;
+          continue;
+        }
+        active.push(entry);
+      }
+      const inference = inferPriceBuckets(model, active, timeZone, { schedule: rules.schedule });
+      const skippedMixedPeriods = inference.skippedMixedPeriods + staleMixedPeriods;
+      const publicObservations = active.slice(-chartPoints).map((entry) => {
         const period = entry.mixedPeriods === true || !Number.isFinite(entry.at)
-          ? null : periodForModel(model, entry.at, nuaaPricingFor(model), timeZone);
+          ? null : periodForModel(model, entry.at, { schedule: rules.schedule }, timeZone);
         return {
           at: new Date(entry.at).toISOString(),
           firstAt: new Date(entry.firstAt).toISOString(),
@@ -454,7 +498,8 @@ export function createUsageMeter(options = {}) {
         id: model,
         requests,
         totals,
-        skippedMixedPeriods: inference.skippedMixedPeriods,
+        skippedMixedPeriods,
+        skippedStaleSchedules,
         observations: publicObservations,
         buckets: inference.buckets.slice(-maxBuckets),
       });

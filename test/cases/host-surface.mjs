@@ -7,12 +7,14 @@ const t = plugin.__testing;
 export async function run({ check, equal, assert }) {
   t.resetState();
 
-  await check('五条 HTTP 路由（ask / campus / models / usage / prices）', () => {
+  await check('八条 HTTP 路由（ask / campus / models / models/fetch / models/locks / pricing / price schedules / usage）', () => {
     const { routes } = createHostFixture({});
     equal([...routes.keys()].sort().join(' '),
-      '/api/nuaa-gateway/ask /api/nuaa-gateway/campus /api/nuaa-gateway/models /api/nuaa-gateway/prices /api/nuaa-gateway/usage');
+      '/api/nuaa-gateway/ask /api/nuaa-gateway/campus /api/nuaa-gateway/models /api/nuaa-gateway/models/fetch /api/nuaa-gateway/models/locks /api/nuaa-gateway/prices /api/nuaa-gateway/schedules /api/nuaa-gateway/usage');
     for (const [path, route] of routes) {
-      equal(route.methods.join(','), path.endsWith('/usage') ? 'GET' : 'GET,POST', path + ' 方法');
+      const expected = path.endsWith('/usage') ? 'GET'
+        : path.endsWith('/models/fetch') ? 'POST' : 'GET,POST';
+      equal(route.methods.join(','), expected, path + ' 方法');
       equal(route.requestBody, 'buffered', path + ' requestBody');
       equal(typeof route.fetch, 'function', path + ' fetch');
     }

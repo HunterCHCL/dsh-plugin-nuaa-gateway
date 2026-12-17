@@ -4,7 +4,7 @@ const { OPEN_MODELS_EVENT } = require('./constants.cjs');
 const { modalCss } = require('./model-styles.cjs');
 const {
   readModelState, writeModelConfig, groupModelsByVendor, filterModels, toggleModelId,
-  takePendingReturnFocus, notifyModelsChanged,
+  takePendingReturnFocus, notifyModelsChanged, fetchGatewayCatalog, writeModelLocks,
 } = require('./model-settings.cjs');
 const { DEFAULT_PRICE_MODEL, priceDigit, scheduleLabel } = require('./model-pricing.cjs');
 const {
@@ -14,7 +14,17 @@ const {
 } = require('./model-price-book.cjs');
 const {
   REASONING_LEVELS, REASONING_LABELS, settingsDraft, resetSettingsDraft, validateSettingsDraft,
+  mergeCatalogState, applyFetchedSettings, toggleLockId, lockIdsFromSnapshot, lockMetaFromSnapshot,
 } = require('./model-preferences.cjs');
+const {
+  DAY_OPTIONS, describeSchedule, draftFromSchedule, toggleScheduleDay, addScheduleRange,
+  removeScheduleRange, updateScheduleRange, copyScheduleDay, validateScheduleDraft,
+  scheduleMatchesBaseline, scheduleEqualsWindows, readPriceSchedules, writePriceSchedule,
+  describeScheduleFailure,
+} = require('./model-schedule.cjs');
+const {
+  clampInteger, hour24From, splitHour24, clockPickerFromValue, clockPreview, renderClockPopover,
+} = require('./model-clock.cjs');
 const {
   USAGE_COMPONENT_FIELDS, USAGE_COMPONENT_HEADERS, USAGE_BASE_PRICE_FIELDS,
   formatUnitPrice, formatTokenCount, formatMoney, formatMoment, factorText,
@@ -54,7 +64,22 @@ function describeFailure(result) {
     case 'SAVE_FAILED': return '保存失败：' + (typeof value.message === 'string' && value.message ? value.message : 'DSH 设置写入被拒绝');
     case 'LOAD_FAILED': return '读取模型状态失败：' + (typeof value.message === 'string' && value.message ? value.message : '请求未成功');
     case 'BAD_RESPONSE': return 'Host 返回了无法解析的响应。';
+    case 'NO_KEY': return '未配置网关 Key，无法从网关拉取。';
+    case 'BAD_BASE_URL': return '网关 baseURL 无效。';
+    case 'TIMEOUT': return '从网关拉取超时，请检查校园网/VPN 后重试。';
+    case 'BAD_JSON': return '网关返回了无法解析的 JSON。';
+    case 'EMPTY_CATALOG': return '网关没有返回可用模型。';
+    case 'RESPONSE_TOO_LARGE': return '网关返回的模型目录过大。';
+    case 'FETCH_FAILED': return '拉取失败：' + (typeof value.message === 'string' && value.message ? value.message : '请求未成功');
+    case 'INVALID_LOCKS': return '设置锁格式无效。';
+    case 'LOCK_WRITE_FAILED': return '保存设置锁失败：' + (typeof value.message === 'string' && value.message ? value.message : '请求未成功');
     default: break;
+  }
+  if (typeof error === 'string' && error.startsWith('HTTP ')) {
+    const code = error.slice(5);
+    if (code === '401' || code === '403') return '网关认证失败（' + error + '）。';
+    if (code === '483') return '网关返回 483（可能需要校园网/VPN）。';
+    return '网关请求失败（' + error + '）。';
   }
   if (typeof value.message === 'string' && value.message !== '') return value.message;
   if (typeof error === 'string' && error !== '') return error;
@@ -101,6 +126,10 @@ function createModelPicker(React, h) {
     const previousFocusRef = React.useRef(null);
     const aliveRef = React.useRef(true);
     const tabRefs = React.useRef({});
+    const scheduleReturnFocusRef = React.useRef(null);
+    const clockReturnFocusRef = React.useRef(null);
+    const scheduleTitleRef = React.useRef(null);
+    const clockRef = React.useRef(null);
 
     const [phase, setPhase] = React.useState('loading');
     const [tab, setTab] = React.useState('models');
@@ -127,6 +156,22 @@ function createModelPicker(React, h) {
     const [usageLoading, setUsageLoading] = React.useState(false);
     const [usageError, setUsageError] = React.useState('');
     const [usageReloadKey, setUsageReloadKey] = React.useState(0);
+    const [fetching, setFetching] = React.useState(false);
+    const [fetchNotice, setFetchNotice] = React.useState('');
+    const [locked, setLocked] = React.useState([]);
+    const [lockMeta, setLockMeta] = React.useState(null);
+    const [lockSaving, setLockSaving] = React.useState(false);
+    const [schedules, setSchedules] = React.useState(null);
+    const [schedulePhase, setSchedulePhase] = React.useState('idle');
+    const [scheduleError, setScheduleError] = React.useState('');
+    const [scheduleNotice, setScheduleNotice] = React.useState('');
+    const [scheduleReloadKey, setScheduleReloadKey] = React.useState(0);
+    const [scheduleTarget, setScheduleTarget] = React.useState('');
+    const [scheduleDraft, setScheduleDraft] = React.useState(null);
+    const [scheduleReset, setScheduleReset] = React.useState(false);
+    const [scheduleSaving, setScheduleSaving] = React.useState(false);
+    const [scheduleSaveError, setScheduleSaveError] = React.useState('');
+    const [clockPicker, setClockPicker] = React.useState(null);
 
     const applyServerState = (state) => {
       const nextModels = Array.isArray(state.models) ? state.models : [];
@@ -141,6 +186,9 @@ function createModelPicker(React, h) {
         ? state.pricing.items.map((item) => item.id) : [];
       setPriceModel((current) => priceIds.includes(current) ? current
         : priceIds.includes(DEFAULT_PRICE_MODEL) ? DEFAULT_PRICE_MODEL : (priceIds[0] || DEFAULT_PRICE_MODEL));
+      const lockSnapshot = state.locks !== null && typeof state.locks === 'object' ? state.locks : null;
+      setLocked(lockIdsFromSnapshot(lockSnapshot));
+      setLockMeta(lockMetaFromSnapshot(lockSnapshot));
     };
 
     React.useEffect(() => {
@@ -227,6 +275,48 @@ function createModelPicker(React, h) {
       return () => { alive = false; };
     }, [phase, tab, usageReloadKey]);
 
+    React.useEffect(() => {
+      if (phase !== 'ready' || tab !== 'pricing') return undefined;
+      let alive = true;
+      setSchedulePhase('loading');
+      setScheduleError('');
+      void (async () => {
+        try {
+          const body = await readPriceSchedules();
+          if (!alive) return;
+          setSchedules(body);
+          setSchedulePhase('ready');
+        } catch (error) {
+          if (!alive) return;
+          setSchedulePhase('error');
+          setScheduleError(error instanceof Error ? error.message : String(error));
+        }
+      })();
+      return () => { alive = false; };
+    }, [phase, tab, scheduleReloadKey]);
+
+    React.useEffect(() => {
+      if (scheduleTarget === '') return;
+      const node = scheduleTitleRef.current;
+      if (node && typeof node.focus === 'function') node.focus();
+    }, [scheduleTarget]);
+
+    React.useEffect(() => {
+      if (scheduleTarget !== '' || !scheduleReturnFocusRef.current) return;
+      const target = scheduleReturnFocusRef.current;
+      scheduleReturnFocusRef.current = null;
+      if (target && typeof target.focus === 'function') target.focus();
+    }, [scheduleTarget]);
+
+    React.useEffect(() => {
+      if (clockPicker === null) return;
+      const root = clockRef.current;
+      if (root && typeof root.querySelector === 'function') {
+        const first = root.querySelector('button');
+        if (first && typeof first.focus === 'function') first.focus();
+      }
+    }, [clockPicker !== null]);
+
     const allIds = React.useMemo(() => models.map((model) => model.id), [models]);
     const selected = new Set(enabled);
     const enabledModels = models.filter((model) => selected.has(model.id));
@@ -249,6 +339,21 @@ function createModelPicker(React, h) {
     const selectedPrice = priceById.get(priceModel) || priceItems[0] || null;
     const selectedPriceId = selectedPrice ? selectedPrice.id : '';
     const knownPriceModelIds = React.useMemo(() => priceItems.map((item) => item.id), [priceItems]);
+    const scheduleItems = schedules !== null && Array.isArray(schedules.items) ? schedules.items : [];
+    const scheduleById = new Map(scheduleItems.map((item) => [item.id, item]));
+    const baselineScheduleForItem = (id) => {
+      const item = priceById.get(id);
+      return item !== undefined && Array.isArray(item.schedule) ? item.schedule : [];
+    };
+    const effectiveScheduleForItem = (id) => {
+      const item = scheduleById.get(id);
+      if (item !== undefined && Array.isArray(item.effective)) return item.effective;
+      return baselineScheduleForItem(id);
+    };
+    const scheduleValidation = React.useMemo(
+      () => validateScheduleDraft(scheduleDraft),
+      [scheduleDraft],
+    );
     const priceBookValidation = React.useMemo(
       () => validatePriceDrafts(priceEntries, knownPriceModelIds),
       [priceEntries, knownPriceModelIds],
@@ -265,28 +370,45 @@ function createModelPicker(React, h) {
         ? selectedUsage.observations.slice(-48) : [],
     );
 
-    const editing = saving || !writable || phase !== 'ready';
-    const editingPriceBook = saving || priceBookSaving || phase !== 'ready';
-    const canSave = phase === 'ready' && writable && !saving && !priceBookSaving
+    const scheduleOpen = scheduleTarget !== '';
+    const busy = saving || priceBookSaving || fetching || lockSaving || scheduleSaving;
+    const editing = busy || !writable || phase !== 'ready';
+    const editingPriceBook = busy || phase !== 'ready';
+    const canSave = phase === 'ready' && writable && !busy
       && enabled.length > 0 && validation.ok;
-    const canSavePriceBook = priceBookPhase === 'ready' && !saving && !priceBookSaving && priceBookValidation.ok;
-    const requestClose = () => { if (!saving && !priceBookSaving) onClose(); };
+    const canSavePriceBook = priceBookPhase === 'ready' && !busy && priceBookValidation.ok;
+    const targetScheduleItem = scheduleOpen ? scheduleById.get(scheduleTarget) : undefined;
+    const targetBaselineSchedule = scheduleOpen ? baselineScheduleForItem(scheduleTarget) : [];
+    const targetEffectiveSchedule = scheduleOpen ? effectiveScheduleForItem(scheduleTarget) : [];
+    const scheduleDirty = scheduleOpen && (
+      scheduleReset
+        ? Boolean(targetScheduleItem && targetScheduleItem.custom !== null && targetScheduleItem.custom !== undefined)
+        : scheduleValidation.ok && !scheduleEqualsWindows(scheduleValidation.value, targetEffectiveSchedule)
+    );
+    const canSaveSchedule = scheduleOpen && schedulePhase === 'ready' && scheduleValidation.ok
+      && scheduleDirty && !busy && clockPicker === null;
+    const requestClose = () => {
+      if (!saving && !priceBookSaving && !lockSaving && !scheduleSaving) onClose();
+    };
     const reload = () => { setReloadKey((value) => value + 1); };
 
     const toggle = (id, checked) => {
       if (editing) return;
       setEnabled((current) => toggleModelId(current, id, checked, allIds));
       setNotice('');
+      setFetchNotice('');
     };
     const selectAll = () => {
       if (editing) return;
       setEnabled(allIds);
       setNotice('');
+      setFetchNotice('');
     };
     const clearAll = () => {
       if (editing) return;
       setEnabled([]);
       setNotice('至少保留一个模型才能保存。');
+      setFetchNotice('');
     };
 
     const setDraftField = (id, field, value) => {
@@ -296,16 +418,110 @@ function createModelPicker(React, h) {
         [id]: { ...(current[id] || {}), [field]: value },
       }));
       setNotice('');
+      setFetchNotice('');
     };
     const resetOne = (id) => {
-      if (editing) return;
+      if (editing || locked.includes(id)) return;
       setDraft((current) => resetSettingsDraft(current, models, [id]));
       setNotice('');
+      setFetchNotice('');
     };
     const resetAll = () => {
       if (editing) return;
-      setDraft((current) => resetSettingsDraft(current, models, enabled));
+      const unlockedIds = enabled.filter((id) => !locked.includes(id));
+      if (unlockedIds.length === 0) {
+        setNotice('');
+        setFetchNotice('所有已接入模型均已锁定，未修改设置。');
+        return;
+      }
+      setDraft((current) => resetSettingsDraft(current, models, unlockedIds));
+      const skipped = enabled.length - unlockedIds.length;
       setNotice('');
+      setFetchNotice(skipped > 0
+        ? '已恢复未锁定模型的默认值，跳过 ' + String(skipped) + ' 个已锁定模型。'
+        : '');
+    };
+
+    const toggleLock = async (id) => {
+      if (busy || phase !== 'ready') return;
+      const next = toggleLockId(locked, id);
+      setLockSaving(true);
+      setNotice('');
+      try {
+        const result = await writeModelLocks(next);
+        if (!aliveRef.current) return;
+        if (result && result.ok === true) {
+          setLocked(lockIdsFromSnapshot(result));
+          setLockMeta(lockMetaFromSnapshot(result));
+          setFetchNotice('');
+        } else {
+          setNotice(describeFailure(result));
+        }
+      } catch (error) {
+        if (aliveRef.current) setNotice(describeFailure(failureFor(error, 'LOCK_WRITE_FAILED')));
+      } finally {
+        if (aliveRef.current) setLockSaving(false);
+      }
+    };
+
+    const runFetch = async (target) => {
+      if (busy || phase !== 'ready') return;
+      setFetching(true);
+      setNotice('');
+      setFetchNotice('');
+      try {
+        const result = await fetchGatewayCatalog();
+        if (!aliveRef.current) return;
+        if (!result || result.ok !== true) {
+          setNotice(describeFailure(result));
+          return;
+        }
+        const merged = mergeCatalogState(models, enabled, draft, result);
+        const latestLocks = result.locks !== undefined
+          ? lockIdsFromSnapshot(result.locks) : locked;
+        if (result.locks !== undefined) {
+          setLocked(latestLocks);
+          setLockMeta(lockMetaFromSnapshot(result.locks));
+        }
+        setModels(merged.models);
+        setEnabled(merged.enabled);
+        let nextDraft = merged.draft;
+        let message;
+        if (target === 'settings') {
+          const applied = applyFetchedSettings(nextDraft, merged.models, merged.enabled, latestLocks);
+          nextDraft = applied.draft;
+          const parts = [];
+          parts.push(applied.applied > 0
+            ? '已用网关标称值更新 ' + String(applied.applied) + ' 个模型'
+            : '没有模型被更新');
+          if (applied.skippedLocked > 0) parts.push('跳过 ' + String(applied.skippedLocked) + ' 个已锁定模型');
+          if (applied.skippedMissing > 0) parts.push('跳过 ' + String(applied.skippedMissing) + ' 个网关未返回或无标称值的模型');
+          if (applied.clamped > 0) {
+            parts.push(String(applied.clamped) + ' 个模型的最大输出因必须小于上下文已下调为上下文 - 1');
+          }
+          message = parts.join('；') + '。';
+          if (merged.addedIds.length > 0) {
+            message += ' 同时发现 ' + String(merged.addedIds.length) + ' 个新模型，可在「模型选择」页勾选。';
+          }
+          message += ' 保存前不会写入 DSH；标称值不等于实际硬顶，默认模型实测合计硬顶为 272144，请按需调小。';
+        } else {
+          const gatewayCount = result.summary && Number.isFinite(result.summary.gatewayCount)
+            ? result.summary.gatewayCount : merged.models.length;
+          const parts = ['已从网关拉取 ' + String(gatewayCount) + ' 个模型'];
+          if (merged.addedIds.length > 0) parts.push('新增 ' + String(merged.addedIds.length) + ' 个（默认未勾选）');
+          if (merged.missingIds.length > 0) {
+            parts.push(String(merged.missingIds.length) + ' 个模型网关当前未返回（已保留）');
+          }
+          parts.push('当前列表共 ' + String(merged.models.length) + ' 个');
+          message = parts.join('，') + '。保存后才写入 DSH；如需按网关标称值设置，请到「模型设置」页点「拉取模型设置」。';
+        }
+        setDraft(nextDraft);
+        setFetchNotice(message);
+      } catch (error) {
+        if (aliveRef.current) setNotice(describeFailure(failureFor(error, 'FETCH_FAILED')));
+      } finally {
+        if (aliveRef.current) setFetching(false);
+      }
     };
 
     const updatePriceEntry = (id, patch) => {
@@ -331,7 +547,7 @@ function createModelPicker(React, h) {
       setPriceBookError('');
     };
     const submitPriceBook = async (nextEntries, successMessage) => {
-      if (saving || priceBookSaving) return false;
+      if (busy) return false;
       const parsed = validatePriceDrafts(nextEntries, knownPriceModelIds);
       if (!parsed.ok) {
         setPriceBookNotice('');
@@ -369,9 +585,9 @@ function createModelPicker(React, h) {
       void submitPriceBook(priceEntries, '价格表已保存。');
     };
     const recordBucket = (bucket) => {
-      if (saving || priceBookSaving || priceBookPhase !== 'ready') return;
+      if (busy || priceBookPhase !== 'ready') return;
       const next = recordBucketPrice(priceEntries, selectedPriceId, bucket, {
-        window: selectedPrice !== null ? scheduleLabel(selectedPrice.schedule) : '',
+        window: selectedPriceId !== '' ? scheduleLabel(effectiveScheduleForItem(selectedPriceId)) : '',
       });
       if (!next.ok) {
         setPriceBookError('该时段还没有可记录的唯一价格。');
@@ -381,6 +597,197 @@ function createModelPicker(React, h) {
         ? '已更新「' + next.slot + '」的记录。'
         : '已记录「' + next.slot + '」的价格。';
       void submitPriceBook(next.entries, message);
+    };
+
+    const applyScheduleDraft = (updater) => {
+      if (scheduleSaving) return;
+      setScheduleDraft((current) => {
+        const base = current !== null && typeof current === 'object'
+          ? current : { factor: '2', days: [] };
+        return typeof updater === 'function' ? updater(base) : updater;
+      });
+      setScheduleReset(false);
+      setScheduleSaveError('');
+    };
+
+    const openScheduleEditor = (modelId, event) => {
+      if (busy || schedulePhase !== 'ready' || modelId === '') return;
+      if (event && event.currentTarget) scheduleReturnFocusRef.current = event.currentTarget;
+      const item = scheduleById.get(modelId);
+      const pricingItem = priceById.get(modelId);
+      const effective = item !== undefined && Array.isArray(item.effective)
+        ? item.effective
+        : (pricingItem !== undefined && Array.isArray(pricingItem.schedule) ? pricingItem.schedule : []);
+      const custom = item !== undefined && item.custom !== null && typeof item.custom === 'object'
+        ? item.custom : null;
+      setClockPicker(null);
+      setScheduleTarget(modelId);
+      setScheduleDraft(draftFromSchedule(effective, custom));
+      setScheduleReset(false);
+      setScheduleSaveError('');
+      setScheduleNotice('');
+    };
+
+    const closeScheduleEditor = () => {
+      if (scheduleSaving) return;
+      setClockPicker(null);
+      setScheduleTarget('');
+      setScheduleDraft(null);
+      setScheduleReset(false);
+      setScheduleSaveError('');
+    };
+
+    const closeClockPicker = (restoreFocus) => {
+      const target = clockReturnFocusRef.current;
+      clockReturnFocusRef.current = null;
+      setClockPicker(null);
+      if (restoreFocus !== false && target && typeof target.focus === 'function') target.focus();
+    };
+
+    const openClockPicker = (day, rangeId, field, event) => {
+      if (scheduleSaving) return;
+      const dayEntry = scheduleDraft !== null && Array.isArray(scheduleDraft.days)
+        ? scheduleDraft.days.find((entry) => entry.day === day) : undefined;
+      const range = dayEntry !== undefined ? dayEntry.ranges.find((entry) => entry.id === rangeId) : undefined;
+      if (range === undefined) return;
+      if (event && event.currentTarget) clockReturnFocusRef.current = event.currentTarget;
+      setClockPicker({
+        day,
+        rangeId,
+        field,
+        ...clockPickerFromValue(range[field], field),
+      });
+      setScheduleSaveError('');
+    };
+
+    const updateClock = (updater) => {
+      setClockPicker((current) => {
+        if (current === null) return current;
+        return typeof updater === 'function' ? updater(current) : { ...current, ...updater };
+      });
+      setScheduleSaveError('');
+    };
+
+    const setClockAmpm = (ampm) => {
+      updateClock((current) => ({
+        ...current,
+        ampm,
+        hour24: hour24From(ampm, current.hour12),
+        endOfDay: false,
+      }));
+    };
+
+    const setClockHour12 = (hour12) => {
+      updateClock((current) => ({
+        ...current,
+        hour12,
+        hour24: hour24From(current.ampm, hour12),
+        endOfDay: false,
+      }));
+    };
+
+    const setClockHour24 = (raw) => {
+      if (String(raw).trim() === '') return;
+      const parts = splitHour24(clampInteger(raw, 0, 23));
+      updateClock((current) => ({ ...current, ...parts, endOfDay: false }));
+    };
+
+    const setClockMinute = (raw) => {
+      if (String(raw).trim() === '') return;
+      const minute = clampInteger(raw, 0, 59);
+      updateClock((current) => (
+        current.endOfDay === true
+          ? { ...current, ...splitHour24(23), minute, endOfDay: false }
+          : { ...current, minute, endOfDay: false }
+      ));
+    };
+
+    const setClockStage = (stage) => {
+      updateClock((current) => ({ ...current, stage: stage === 'minute' ? 'minute' : 'hour' }));
+    };
+
+    const setClockEndOfDay = () => {
+      updateClock((current) => ({ ...current, endOfDay: true }));
+    };
+
+    const confirmClock = () => {
+      const picker = clockPicker;
+      if (picker === null) return;
+      const value = clockPreview(picker);
+      applyScheduleDraft((current) => updateScheduleRange(current, picker.day, picker.rangeId, {
+        [picker.field]: value,
+      }));
+      closeClockPicker();
+    };
+
+    const toggleScheduleWeekday = (day, selected) => {
+      if (scheduleSaving) return;
+      if (!selected && clockPicker !== null && clockPicker.day === day) {
+        closeClockPicker(false);
+      }
+      applyScheduleDraft((current) => toggleScheduleDay(current, day, selected));
+    };
+
+    const addRangeForDay = (day) => {
+      applyScheduleDraft((current) => addScheduleRange(current, day));
+    };
+
+    const removeRangeForDay = (day, id) => {
+      if (scheduleSaving) return;
+      if (clockPicker !== null && clockPicker.rangeId === id) closeClockPicker(false);
+      applyScheduleDraft((current) => removeScheduleRange(current, day, id));
+    };
+
+    const copyDayForSchedule = (day) => {
+      applyScheduleDraft((current) => copyScheduleDay(current, day));
+    };
+
+    const resetScheduleDraft = () => {
+      if (scheduleSaving) return;
+      setClockPicker(null);
+      setScheduleDraft(draftFromSchedule(targetBaselineSchedule, null));
+      setScheduleReset(true);
+      setScheduleSaveError('');
+    };
+
+    const saveSchedule = async () => {
+      if (scheduleTarget === '' || scheduleSaving || saving || priceBookSaving || fetching || lockSaving) return;
+      if (clockPicker !== null) {
+        setScheduleSaveError('请先完成钟表时间选择，或点取消关闭选择器。');
+        return;
+      }
+      const checked = validateScheduleDraft(scheduleDraft);
+      if (!checked.ok) {
+        setScheduleSaveError('请先修正时段规则中的错误。');
+        return;
+      }
+      const useDefault = scheduleReset
+        || scheduleMatchesBaseline(checked.value, baselineScheduleForItem(scheduleTarget));
+      setScheduleSaving(true);
+      setScheduleSaveError('');
+      try {
+        const result = await writePriceSchedule(scheduleTarget, useDefault ? null : checked.value);
+        if (!aliveRef.current) return;
+        if (!result || result.ok !== true) {
+          setScheduleSaveError(describeScheduleFailure(result));
+          return;
+        }
+        setSchedules(result);
+        setSchedulePhase('ready');
+        setClockPicker(null);
+        const savedName = modelNameById.get(scheduleTarget) || scheduleTarget;
+        setScheduleNotice('已保存「' + savedName + '」的高峰时段'
+          + (useDefault ? '（恢复默认规则）' : '')
+          + '；后续请求按新规则推断，旧规则下的观测不再参与。');
+        setScheduleTarget('');
+        setScheduleDraft(null);
+        setScheduleReset(false);
+        setUsageReloadKey((value) => value + 1);
+      } catch (error) {
+        if (aliveRef.current) setScheduleSaveError(describeScheduleFailure(error));
+      } finally {
+        if (aliveRef.current) setScheduleSaving(false);
+      }
     };
 
     const save = async () => {
@@ -412,11 +819,11 @@ function createModelPicker(React, h) {
     };
 
     const activateTab = (nextId) => {
-      if (saving || priceBookSaving) return;
+      if (saving || priceBookSaving || scheduleSaving || scheduleOpen) return;
       setTab(nextId);
     };
     const onTabKeyDown = (event, currentId) => {
-      if (saving || priceBookSaving) return;
+      if (saving || priceBookSaving || scheduleSaving || scheduleOpen) return;
       const index = DIALOG_TABS.findIndex((entry) => entry.id === currentId);
       let nextIndex = -1;
       if (event.key === 'ArrowRight') nextIndex = (index + 1) % DIALOG_TABS.length;
@@ -437,7 +844,15 @@ function createModelPicker(React, h) {
         if (event.nativeEvent && event.nativeEvent.isComposing) return;
         event.preventDefault();
         event.stopPropagation();
-        if (!saving && !priceBookSaving) onClose();
+        if (clockPicker !== null) {
+          closeClockPicker();
+          return;
+        }
+        if (scheduleOpen) {
+          closeScheduleEditor();
+          return;
+        }
+        if (!saving && !priceBookSaving && !lockSaving && !scheduleSaving) onClose();
         return;
       }
       if (event.key !== 'Tab') return;
@@ -476,7 +891,7 @@ function createModelPicker(React, h) {
       ])];
     } else if (tab === 'models') {
       const listChildren = [h('p', { key: 'description', className: 'nuaa-models-description' },
-        '选择要在 DSH 模型选单中显示的 NUAA 网关模型。默认全部接入；取消的模型不会出现在模型选单里。')];
+        '选择要在 DSH 模型选单中显示的 NUAA 网关模型。默认全部接入；取消的模型不会出现在模型选单里。「拉取模型」会从网关合并当前模型；新模型默认不勾选，保存后才写入 DSH。')];
       listChildren.push(h('div', { key: 'toolbar', className: 'nuaa-models-toolbar' }, [
         h('input', {
           key: 'search',
@@ -489,6 +904,15 @@ function createModelPicker(React, h) {
           disabled: saving,
           onChange: (event) => { setQuery(event.target.value); },
         }),
+        h('button', {
+          key: 'fetch',
+          type: 'button',
+          className: 'nuaa-models-btn nuaa-models-btn-outline',
+          disabled: busy || phase !== 'ready',
+          'aria-busy': fetching,
+          title: '从网关 /v1/models 拉取当前模型目录；新模型默认不勾选，保存后才写入 DSH',
+          onClick: () => { void runFetch('models'); },
+        }, fetching ? '拉取中…' : '拉取模型'),
       ]));
       const rows = [];
       if (groups.length === 0) {
@@ -503,6 +927,8 @@ function createModelPicker(React, h) {
                 + ' · 输出上限 ' + String(model.maxTokens)
                 + (Array.isArray(model.input) && model.input.includes('image') ? ' · 支持图片' : '');
               const checked = selected.has(model.id);
+              const badge = model.gatewayMissing === true ? '网关未返回'
+                : (model.source === 'gateway' ? '网关新增' : '');
               return h('label', {
                 key: 'model:' + model.id,
                 className: 'nuaa-models-row',
@@ -522,6 +948,10 @@ function createModelPicker(React, h) {
                 h('span', { key: 'copy', className: 'nuaa-models-copy' }, [
                   h('span', { key: 'name', className: 'nuaa-models-name' }, model.name),
                   h('span', { key: 'id', className: 'nuaa-models-id' }, model.id),
+                  badge !== '' ? h('span', {
+                    key: 'badge',
+                    className: 'nuaa-models-badge' + (model.gatewayMissing === true ? ' nuaa-models-badge-warn' : ''),
+                  }, badge) : null,
                 ]),
               ]);
             }),
@@ -531,6 +961,9 @@ function createModelPicker(React, h) {
       listChildren.push(h('div', { key: 'list', className: 'nuaa-models-list' }, rows));
       if (notice !== '') {
         listChildren.push(h('p', { key: 'notice', className: 'nuaa-models-message', role: 'status' }, notice));
+      }
+      if (fetchNotice !== '') {
+        listChildren.push(h('p', { key: 'fetch-notice', className: 'nuaa-models-info', role: 'status' }, fetchNotice));
       }
       listChildren.push(h('p', { key: 'note', className: 'nuaa-models-note' },
         '提示：模型选单的「推理等级」可选 Off、Minimal、Low、Medium、High、Xhigh、Max；未显式选择时使用「模型设置」中的全局默认档位。正在使用已取消模型的会话需要切换到其它模型。'));
@@ -542,6 +975,12 @@ function createModelPicker(React, h) {
         (snapshot.currency || 'CNY') + ' / 每 ' + String(unitMillions) + 'M tokens',
         '只读参考，不含动态折扣与高峰倍率；最终以 /v1/me 实扣为准'].filter((text) => text !== '').join(' · ');
       const usageSections = [];
+      const selectedScheduleItem = scheduleById.get(selectedPriceId);
+      const selectedScheduleSummary = scheduleLabel(effectiveScheduleForItem(selectedPriceId));
+      const selectedScheduleText = selectedScheduleSummary !== ''
+        ? '高峰时段：' + selectedScheduleSummary
+        : '未设置高峰时段（全天基础价）';
+      const selectedScheduleName = modelNameById.get(selectedPriceId) || selectedPriceId;
 
       usageSections.push(h('div', { key: 'usage-head', className: 'nuaa-usage-head' }, [
         h('div', { key: 'copy', className: 'nuaa-usage-head-copy' }, [
@@ -569,8 +1008,36 @@ function createModelPicker(React, h) {
             disabled: usageLoading,
             onClick: () => setUsageReloadKey((value) => value + 1),
           }, usageLoading ? '读取中…' : '刷新用量'),
+          h('button', {
+            key: 'schedule-entry',
+            type: 'button',
+            className: 'nuaa-models-btn nuaa-models-btn-outline nuaa-schedule-entry',
+            disabled: busy || phase !== 'ready' || schedulePhase !== 'ready' || selectedPriceId === '',
+            title: '点击打开时段调整页；仅影响本机推断分桶，不改变网关实际计价',
+            'aria-label': '调整 ' + selectedScheduleName + ' 的计价高峰时段',
+            onClick: (event) => openScheduleEditor(selectedPriceId, event),
+          }, schedulePhase === 'loading' ? '读取时段规则…'
+            : selectedScheduleText
+              + (selectedScheduleItem !== undefined && selectedScheduleItem.custom !== null ? '（自定义）' : '')
+              + ' · 调整'),
         ]),
       ]));
+
+      if (scheduleNotice !== '') {
+        usageSections.push(h('p', { key: 'schedule-notice', className: 'nuaa-models-info', role: 'status' },
+          scheduleNotice));
+      }
+      if (schedulePhase === 'error' && scheduleError !== '') {
+        usageSections.push(h('p', { key: 'schedule-error', className: 'nuaa-models-message', role: 'status' }, [
+          '读取高峰时段失败：' + scheduleError + ' ',
+          h('button', {
+            key: 'retry-schedules',
+            type: 'button',
+            className: 'nuaa-models-btn nuaa-models-btn-outline',
+            onClick: () => setScheduleReloadKey((value) => value + 1),
+          }, '重试读取时段'),
+        ]));
+      }
 
       if (usageError !== '') {
         usageSections.push(h('p', { key: 'usage-error', className: 'nuaa-models-message', role: 'status' },
@@ -721,7 +1188,7 @@ function createModelPicker(React, h) {
                   key: 'record-button',
                   type: 'button',
                   className: 'nuaa-models-btn nuaa-models-btn-outline',
-                  disabled: saving || priceBookSaving || priceBookPhase !== 'ready'
+                  disabled: editingPriceBook || priceBookPhase !== 'ready'
                     || !bucketHasRecordablePrice(bucket),
                   title: bucketHasRecordablePrice(bucket)
                     ? '把这一行推断出的各分量单价记录到下方价格表；相同模型和时段会更新已有记录'
@@ -746,6 +1213,11 @@ function createModelPicker(React, h) {
             usageSections.push(h('p', { key: 'mixed-periods', className: 'nuaa-usage-warn-note' },
               '另有 ' + String(selectedUsage.skippedMixedPeriods) + ' 条观测跨了时段或日期分界，未纳入推断。'));
           }
+        }
+        if (Number.isFinite(selectedUsage.skippedStaleSchedules) && selectedUsage.skippedStaleSchedules > 0) {
+          usageSections.push(h('p', { key: 'stale-schedules', className: 'nuaa-usage-warn-note', role: 'status' },
+            '另有 ' + String(selectedUsage.skippedStaleSchedules)
+            + ' 条观测是在旧的高峰时段规则下记录的，未参与当前推断；恢复默认规则后可重新使用。'));
         }
       }
 
@@ -958,12 +1430,26 @@ function createModelPicker(React, h) {
                 ])),
                 h('tbody', { key: 'body' }, priceItems.map((item) => {
                   const name = modelNameById.get(item.id) || item.id;
-                  const schedule = scheduleLabel(item.schedule);
+                  const itemSchedule = scheduleById.get(item.id);
+                  const schedule = scheduleLabel(effectiveScheduleForItem(item.id));
+                  const scheduleText = schedule !== ''
+                    ? '高峰时段：' + schedule
+                    : '未设置高峰时段（全天基础价）';
+                  const customText = itemSchedule !== undefined && itemSchedule.custom !== null
+                    ? '（自定义）' : '';
                   return h('tr', { key: 'price:' + item.id, className: 'nuaa-price-row' }, [
                     h('td', { key: 'model' }, [
                       h('span', { key: 'name', className: 'nuaa-price-name' }, name),
                       h('span', { key: 'id', className: 'nuaa-models-id' }, item.id),
-                      schedule !== '' ? h('span', { key: 'schedule', className: 'nuaa-price-schedule' }, '高峰时段：' + schedule) : null,
+                      h('button', {
+                        key: 'schedule',
+                        type: 'button',
+                        className: 'nuaa-price-schedule nuaa-price-schedule-btn',
+                        disabled: busy || schedulePhase !== 'ready',
+                        title: '点击打开时段调整页；仅影响本机推断分桶，不改变网关实际计价',
+                        'aria-label': '调整 ' + name + ' 的计价高峰时段',
+                        onClick: (event) => openScheduleEditor(item.id, event),
+                      }, scheduleText + customText + ' · 调整'),
                     ]),
                     h('td', { key: 'input', className: 'nuaa-price-number' }, priceDigit(item.inputPrice)),
                     h('td', { key: 'output', className: 'nuaa-price-number' }, priceDigit(item.outputPrice)),
@@ -977,9 +1463,15 @@ function createModelPicker(React, h) {
         ]),
       ];
     } else {
+      const lockMetaParts = ['设置锁：已锁定 ' + String(locked.length) + ' 个'];
+      if (lockMeta !== null) {
+        lockMetaParts.push(lockMeta.persistent ? '本地文件持久化' : '仅本次 DSH 运行内保存');
+        if (lockMeta.lastStoreError !== '') lockMetaParts.push('存储错误：' + lockMeta.lastStoreError);
+      }
       const settingsChildren = [
         h('p', { key: 'description', className: 'nuaa-models-description' },
-          '调整 DSH 的 NUAA 模型参数；这里只列出已接入模型，未接入的请先在「模型选择」页勾选。保存时只改这些字段，保留其它手工字段与自定义模型。'),
+          '调整 DSH 的 NUAA 模型参数；这里只列出已接入模型，未接入的请先在「模型选择」页勾选。保存时只改这些字段，保留其它手工字段与自定义模型。「拉取模型设置」会填入网关标称值并覆盖未锁定草稿；锁定的模型不会被自动替换，但仍可手动编辑。'),
+        h('p', { key: 'lock-meta', className: 'nuaa-settings-lock-meta' }, lockMetaParts.join(' · ')),
         h('div', { key: 'reasoning', className: 'nuaa-settings-reasoning' }, [
           h('div', { key: 'copy', className: 'nuaa-settings-reasoning-copy' }, [
             h('span', { key: 'label', className: 'nuaa-settings-label' }, '默认思考档位'),
@@ -992,7 +1484,7 @@ function createModelPicker(React, h) {
             value: reasoning,
             disabled: editing,
             'aria-label': '默认思考档位',
-            onChange: (event) => { setReasoning(event.target.value); setNotice(''); },
+            onChange: (event) => { setReasoning(event.target.value); setNotice(''); setFetchNotice(''); },
           }, REASONING_LEVELS.map((level) => h('option', { key: level, value: level }, REASONING_LABELS[level] || level))),
         ]),
         h('div', { key: 'toolbar', className: 'nuaa-models-toolbar' }, [
@@ -1007,6 +1499,15 @@ function createModelPicker(React, h) {
             disabled: saving,
             onChange: (event) => { setQuery(event.target.value); },
           }),
+          h('button', {
+            key: 'fetch-settings',
+            type: 'button',
+            className: 'nuaa-models-btn nuaa-models-btn-outline',
+            disabled: busy || phase !== 'ready',
+            'aria-busy': fetching,
+            title: '从网关 /v1/models 读取 context_window 与 max_tokens 填入输入框；已锁定的模型不会被覆盖；保存前不会写入 DSH',
+            onClick: () => { void runFetch('settings'); },
+          }, fetching ? '拉取中…' : '拉取模型设置'),
         ]),
       ];
       const settingRows = [];
@@ -1054,15 +1555,29 @@ function createModelPicker(React, h) {
                 disabled: editing,
                 onChange: (event) => setDraftField(model.id, 'maxTokens', event.target.value),
               }),
-              h('button', {
-                key: 'reset',
-                type: 'button',
-                className: 'nuaa-models-btn nuaa-settings-actioncol',
-                disabled: editing,
-                title: '恢复这个模型的目录默认值',
-                'aria-label': '恢复 ' + model.name + ' 的默认值',
-                onClick: () => resetOne(model.id),
-              }, '恢复默认'),
+              h('div', { key: 'actions', className: 'nuaa-settings-actioncol nuaa-settings-actions' }, [
+                h('button', {
+                  key: 'lock',
+                  type: 'button',
+                  className: 'nuaa-models-btn nuaa-models-btn-outline',
+                  disabled: editing,
+                  'aria-pressed': locked.includes(model.id) ? 'true' : 'false',
+                  'aria-label': '设置锁：' + model.name,
+                  title: locked.includes(model.id)
+                    ? '已锁定：拉取模型设置/恢复全部默认不会覆盖此模型；仍可手动编辑'
+                    : '锁定此模型的上下文/最大输出，防止被拉取设置或恢复全部默认覆盖',
+                  onClick: () => { void toggleLock(model.id); },
+                }, locked.includes(model.id) ? '已锁定' : '锁定'),
+                h('button', {
+                  key: 'reset',
+                  type: 'button',
+                  className: 'nuaa-models-btn',
+                  disabled: editing || locked.includes(model.id),
+                  title: locked.includes(model.id) ? '已锁定，解锁后才能恢复默认' : '恢复这个模型的目录默认值',
+                  'aria-label': '恢复 ' + model.name + ' 的默认值',
+                  onClick: () => resetOne(model.id),
+                }, '恢复默认'),
+              ]),
             ]),
             hints.length > 0
               ? h('div', { key: 'error', className: 'nuaa-settings-error', role: 'status' }, hints.join('；'))
@@ -1074,9 +1589,217 @@ function createModelPicker(React, h) {
       if (notice !== '') {
         settingsChildren.push(h('p', { key: 'notice', className: 'nuaa-models-message', role: 'status' }, notice));
       }
+      if (fetchNotice !== '') {
+        settingsChildren.push(h('p', { key: 'fetch-notice', className: 'nuaa-models-info', role: 'status' }, fetchNotice));
+      }
       settingsChildren.push(h('p', { key: 'note', className: 'nuaa-models-note' },
-        '数值使用 tokens。上限来自网关目录标称值；目录默认值是保守配置，不代表网关实际硬顶。没有逐模型实测的容量请谨慎调高。'));
+        '数值使用 tokens。上限来自网关目录标称值；「拉取模型设置」填入的是网关标称值，不等于实际硬顶（默认模型 deepseek-v4.1-flash 实测合计硬顶为 272144），请按需调小。设置锁只阻止拉取/恢复默认的自动替换，仍可手动编辑。'));
       panelChildren = settingsChildren;
+    }
+
+    if (scheduleOpen) {
+      const targetName = modelNameById.get(scheduleTarget) || scheduleTarget;
+      const draft = scheduleDraft !== null && typeof scheduleDraft === 'object'
+        ? scheduleDraft : { factor: '2', days: [] };
+      const targetCustomized = targetScheduleItem !== undefined
+        && targetScheduleItem.custom !== null && targetScheduleItem.custom !== undefined;
+      const currentRule = targetCustomized
+        ? describeSchedule(targetEffectiveSchedule)
+        : describeSchedule(targetBaselineSchedule);
+      const previewWindows = scheduleReset
+        ? targetBaselineSchedule
+        : (scheduleValidation.ok && scheduleValidation.value !== null
+          ? scheduleValidation.value.slots.map((slot) => ({
+            days: slot.days, start: slot.start, end: slot.end, factor: scheduleValidation.value.factor,
+          }))
+          : []);
+      let previewText;
+      if (scheduleReset) {
+        previewText = '保存后将恢复默认规则：' + describeSchedule(targetBaselineSchedule);
+      } else if (scheduleValidation.ok) {
+        previewText = '保存后生效规则：' + describeSchedule(previewWindows);
+      } else {
+        previewText = '请先修正下方错误后再保存。';
+      }
+
+      const scheduleChildren = [];
+      scheduleChildren.push(h('div', { key: 'head', className: 'nuaa-schedule-head' }, [
+        h('button', {
+          key: 'back',
+          type: 'button',
+          className: 'nuaa-models-btn nuaa-models-btn-outline',
+          disabled: scheduleSaving,
+          onClick: closeScheduleEditor,
+        }, '← 返回模型计价'),
+        h('div', { key: 'copy', className: 'nuaa-schedule-head-copy' }, [
+          h('h3', {
+            key: 'title',
+            id: 'nuaa-schedule-title',
+            ref: scheduleTitleRef,
+            tabIndex: -1,
+            className: 'nuaa-schedule-title',
+          }, '时段调整 · ' + targetName),
+          h('span', { key: 'id', className: 'nuaa-models-id' }, scheduleTarget),
+        ]),
+      ]));
+      scheduleChildren.push(h('p', { key: 'desc', className: 'nuaa-schedule-desc' },
+        '按 Asia/Shanghai 本地时间，为周一至周日分别设置高峰时段；同一天可添加多个时段，所有自定义时段共用下方倍率。'
+        + '该规则只影响本机对后续请求的单价推断分桶，不改变网关实际计价，最终以 /v1/me 实扣为准；旧规则下记录的观测不参与新规则推断。'));
+      scheduleChildren.push(h('p', { key: 'current', className: 'nuaa-schedule-current' },
+        '当前规则：' + (targetCustomized ? '已自定义' : '内置默认') + ' · ' + currentRule));
+      scheduleChildren.push(h('label', { key: 'factor', className: 'nuaa-schedule-factor' }, [
+        h('span', { key: 'label', className: 'nuaa-schedule-label' }, '高峰倍率'),
+        h('input', {
+          key: 'input',
+          type: 'number',
+          min: '1.01',
+          step: '0.01',
+          className: 'nuaa-models-number nuaa-schedule-factor-input',
+          value: draft.factor,
+          disabled: scheduleSaving,
+          'aria-label': '高峰倍率',
+          'aria-invalid': scheduleValidation.errors.factor !== '' ? 'true' : undefined,
+          onChange: (event) => applyScheduleDraft((current) => ({ ...current, factor: event.target.value })),
+        }),
+        h('span', { key: 'hint', className: 'nuaa-settings-hint' }, '必须大于 1（默认 2）'),
+      ]));
+      if (scheduleValidation.errors.factor !== '') {
+        scheduleChildren.push(h('p', { key: 'factor-error', className: 'nuaa-schedule-error', role: 'status' },
+          scheduleValidation.errors.factor));
+      }
+      const selectedDays = Array.isArray(draft.days) ? draft.days : [];
+      scheduleChildren.push(h('div', {
+        key: 'days', className: 'nuaa-schedule-days', role: 'group', 'aria-label': '选择高峰星期',
+      }, DAY_OPTIONS.map((option) => {
+        const active = selectedDays.some((entry) => entry.day === option.day);
+        return h('button', {
+          key: 'day:' + String(option.day),
+          type: 'button',
+          className: 'nuaa-schedule-day' + (active ? ' nuaa-schedule-day-active' : ''),
+          'aria-pressed': active ? 'true' : 'false',
+          disabled: scheduleSaving,
+          onClick: () => toggleScheduleWeekday(option.day, !active),
+        }, option.label);
+      })));
+      if (selectedDays.length === 0) {
+        scheduleChildren.push(h('p', { key: 'empty-days', className: 'nuaa-usage-empty' },
+          '未选择星期：保存后该模型全天按基础价，不设高峰时段。'));
+      }
+      for (const entry of selectedDays) {
+        const dayOption = DAY_OPTIONS.find((option) => option.day === entry.day);
+        const dayLabel = dayOption !== undefined ? dayOption.label : '周' + String(entry.day);
+        const dayError = scheduleValidation.errors.days[entry.day] || '';
+        const ranges = Array.isArray(entry.ranges) ? entry.ranges : [];
+        const dayChildren = [
+          h('div', { key: 'day-head', className: 'nuaa-schedule-day-head' }, [
+            h('h4', { key: 'label', className: 'nuaa-schedule-day-title' }, dayLabel),
+            h('button', {
+              key: 'copy',
+              type: 'button',
+              className: 'nuaa-models-btn nuaa-models-btn-outline',
+              disabled: scheduleSaving || selectedDays.length <= 1,
+              title: selectedDays.length <= 1 ? '请先选择至少两个星期' : '把这一天的时段复制到其他已选星期',
+              onClick: () => copyDayForSchedule(entry.day),
+            }, '复制到其他已选星期'),
+          ]),
+        ];
+        if (dayError !== '') {
+          dayChildren.push(h('p', { key: 'day-error', className: 'nuaa-schedule-error', role: 'status' }, dayError));
+        }
+        for (const range of ranges) {
+          const rangeError = scheduleValidation.errors.ranges[range.id] || '';
+          const startOpen = clockPicker !== null && clockPicker.day === entry.day
+            && clockPicker.rangeId === range.id && clockPicker.field === 'start';
+          const endOpen = clockPicker !== null && clockPicker.day === entry.day
+            && clockPicker.rangeId === range.id && clockPicker.field === 'end';
+          const clockButton = (field, open) => h('button', {
+            key: field,
+            type: 'button',
+            className: 'nuaa-clock-trigger' + (open ? ' nuaa-clock-trigger-active' : ''),
+            disabled: scheduleSaving,
+            'aria-label': dayLabel + (field === 'start' ? ' 开始时间：' : ' 结束时间：')
+              + (range[field] !== '' ? range[field] : '未设置'),
+            'aria-haspopup': 'dialog',
+            'aria-expanded': open ? 'true' : 'false',
+            onClick: (event) => openClockPicker(entry.day, range.id, field, event),
+          }, [
+            h('svg', {
+              key: 'icon',
+              className: 'nuaa-clock-icon',
+              viewBox: '0 0 16 16',
+              'aria-hidden': 'true',
+              focusable: 'false',
+            }, [
+              h('circle', { key: 'face', cx: 8, cy: 8, r: 6, fill: 'none', stroke: 'currentColor', strokeWidth: 1.2 }),
+              h('path', {
+                key: 'hands', d: 'M8 4.5V8l2.4 1.6', fill: 'none', stroke: 'currentColor',
+                strokeWidth: 1.2, strokeLinecap: 'round',
+              }),
+            ]),
+            h('span', { key: 'value', className: 'nuaa-clock-value' },
+              typeof range[field] === 'string' && range[field] !== '' ? range[field] : '选择时间'),
+          ]);
+          dayChildren.push(h('div', { key: 'range:' + range.id, className: 'nuaa-schedule-range' }, [
+            clockButton('start', startOpen),
+            h('span', { key: 'dash', className: 'nuaa-schedule-dash', 'aria-hidden': 'true' }, '–'),
+            clockButton('end', endOpen),
+            h('button', {
+              key: 'remove',
+              type: 'button',
+              className: 'nuaa-models-btn nuaa-models-btn-outline',
+              disabled: scheduleSaving,
+              'aria-label': '删除 ' + dayLabel + ' 的时段',
+              onClick: () => removeRangeForDay(entry.day, range.id),
+            }, '删除'),
+          ]));
+          if (rangeError !== '') {
+            dayChildren.push(h('p', { key: 'range-error:' + range.id, className: 'nuaa-schedule-error', role: 'status' },
+              dayLabel + ' ' + rangeError));
+          }
+        }
+        dayChildren.push(h('button', {
+          key: 'add',
+          type: 'button',
+          className: 'nuaa-models-btn nuaa-models-btn-outline',
+          disabled: scheduleSaving,
+          onClick: () => addRangeForDay(entry.day),
+        }, '+ 添加时段'));
+        scheduleChildren.push(h('section', {
+          key: 'day-panel:' + String(entry.day),
+          className: 'nuaa-schedule-day-panel',
+          'aria-label': dayLabel + '时段',
+        }, dayChildren));
+      }
+      if (scheduleValidation.errors.general !== '') {
+        scheduleChildren.push(h('p', { key: 'general-error', className: 'nuaa-schedule-error', role: 'status' },
+          scheduleValidation.errors.general));
+      }
+      scheduleChildren.push(h('p', { key: 'preview', className: 'nuaa-schedule-preview', role: 'status' }, previewText));
+      if (scheduleSaveError !== '') {
+        scheduleChildren.push(h('p', { key: 'save-error', className: 'nuaa-models-message', role: 'alert' },
+          '保存时段失败：' + scheduleSaveError));
+      }
+      scheduleChildren.push(h('p', { key: 'note', className: 'nuaa-usage-note' },
+        '不同天的时段可以不同；不支持跨午夜，跨午夜请拆成两天的时段。旧规则观测仍计入总用量，但不会用于新规则下的单价推断；恢复默认规则后可重新使用。'));
+      if (clockPicker !== null) {
+        scheduleChildren.push(renderClockPopover(h, {
+          picker: clockPicker,
+          fieldLabel: clockPicker.field,
+          allowEndOfDay: clockPicker.field === 'end',
+          clockRef,
+          onAmpm: setClockAmpm,
+          onHour12: setClockHour12,
+          onHour24: setClockHour24,
+          onMinute: setClockMinute,
+          onStage: setClockStage,
+          onEndOfDay: setClockEndOfDay,
+          onConfirm: confirmClock,
+          onCancel: () => closeClockPicker(),
+        }));
+      }
+      panelChildren = [
+        h('div', { key: 'schedule-page', className: 'nuaa-schedule-page' }, scheduleChildren),
+      ];
     }
 
     const counts = '已接入 ' + String(enabled.length) + '/' + String(models.length);
@@ -1128,15 +1851,66 @@ function createModelPicker(React, h) {
       'aria-selected': tab === entry.id ? 'true' : 'false',
       'aria-controls': 'nuaa-models-panel-' + entry.id,
       tabIndex: tab === entry.id ? 0 : -1,
-      disabled: saving || priceBookSaving,
+      disabled: saving || priceBookSaving || scheduleSaving,
       ref: (node) => { if (node) tabRefs.current[entry.id] = node; else delete tabRefs.current[entry.id]; },
       onClick: () => activateTab(entry.id),
       onKeyDown: (event) => onTabKeyDown(event, entry.id),
     }, entry.label));
 
+    const topClose = () => {
+      if (scheduleOpen) closeScheduleEditor();
+      else requestClose();
+    };
+    const topCloseLabel = scheduleOpen ? '返回模型计价（放弃未保存的时段修改）' : '关闭';
+    let footerNode;
+    if (scheduleOpen) {
+      const targetCustomized = targetScheduleItem !== undefined
+        && targetScheduleItem.custom !== null && targetScheduleItem.custom !== undefined;
+      footerNode = h('div', { key: 'footer', className: 'nuaa-models-footer' }, [
+        h('div', { key: 'left', className: 'nuaa-models-footer-left' }, [
+          h('button', {
+            key: 'reset-schedule',
+            type: 'button',
+            className: 'nuaa-models-btn nuaa-models-btn-outline',
+            disabled: scheduleSaving || !targetCustomized || scheduleReset,
+            title: targetCustomized ? '把草稿恢复为内置默认规则；保存后生效' : '当前已经是内置默认规则',
+            onClick: resetScheduleDraft,
+          }, '恢复默认时段'),
+          h('span', { key: 'state', className: 'nuaa-models-count' },
+            targetCustomized ? '当前为自定义规则' : '当前为内置默认规则'),
+        ]),
+        h('div', { key: 'actions', className: 'nuaa-models-footer-actions' }, [
+          h('button', {
+            key: 'cancel', type: 'button', className: 'nuaa-models-btn nuaa-models-btn-outline',
+            disabled: scheduleSaving, onClick: closeScheduleEditor,
+          }, '取消'),
+          h('button', {
+            key: 'save', type: 'button', className: 'nuaa-models-btn nuaa-models-btn-primary',
+            disabled: !canSaveSchedule, 'aria-busy': scheduleSaving,
+            title: !scheduleDirty ? '没有需要保存的更改' : (!scheduleValidation.ok ? '请先修正时段规则' : undefined),
+            onClick: () => { void saveSchedule(); },
+          }, scheduleSaving ? '保存中…' : '保存时段'),
+        ]),
+      ]);
+    } else {
+      footerNode = h('div', { key: 'footer', className: 'nuaa-models-footer' }, [
+        h('div', { key: 'left', className: 'nuaa-models-footer-left' }, footerLeft),
+        h('div', { key: 'actions', className: 'nuaa-models-footer-actions' }, [
+          h('button', {
+            key: 'cancel', type: 'button', className: 'nuaa-models-btn nuaa-models-btn-outline',
+            disabled: saving, onClick: requestClose,
+          }, '取消'),
+          h('button', {
+            key: 'save', type: 'button', className: 'nuaa-models-btn nuaa-models-btn-primary',
+            disabled: !canSave, 'aria-busy': saving, onClick: () => { void save(); },
+          }, saving ? '保存中…' : '保存'),
+        ]),
+      ]);
+    }
+
     return h('div', { className: 'nuaa-models-modal-root', role: 'presentation', onKeyDown }, [
       h('style', { key: 'style' }, modalCss),
-      h('div', { key: 'mask', className: 'nuaa-models-mask', 'aria-hidden': 'true', onClick: requestClose }),
+      h('div', { key: 'mask', className: 'nuaa-models-mask', 'aria-hidden': 'true', onClick: topClose }),
       h('section', {
         key: 'dialog',
         ref: dialogRef,
@@ -1152,34 +1926,32 @@ function createModelPicker(React, h) {
             key: 'close',
             type: 'button',
             className: 'nuaa-models-close',
-            'aria-label': '关闭',
-            title: '关闭',
-            disabled: saving,
-            onClick: requestClose,
+            'aria-label': scheduleOpen ? '返回模型计价' : '关闭',
+            title: topCloseLabel,
+            disabled: saving || scheduleSaving,
+            onClick: topClose,
           }, '×'),
         ]),
-        h('div', { key: 'tabs', className: 'nuaa-models-tabs', role: 'tablist', 'aria-label': 'NUAA 模型功能' }, tabButtons),
-        h('div', {
-          key: 'panel',
-          id: 'nuaa-models-panel-' + tab,
-          className: 'nuaa-models-panel',
-          role: 'tabpanel',
-          'aria-labelledby': 'nuaa-models-tab-' + tab,
-        }, panelChildren),
-        ...sharedWarnings,
-        h('div', { key: 'footer', className: 'nuaa-models-footer' }, [
-          h('div', { key: 'left', className: 'nuaa-models-footer-left' }, footerLeft),
-          h('div', { key: 'actions', className: 'nuaa-models-footer-actions' }, [
-            h('button', {
-              key: 'cancel', type: 'button', className: 'nuaa-models-btn nuaa-models-btn-outline',
-              disabled: saving, onClick: requestClose,
-            }, '取消'),
-            h('button', {
-              key: 'save', type: 'button', className: 'nuaa-models-btn nuaa-models-btn-primary',
-              disabled: !canSave, 'aria-busy': saving, onClick: () => { void save(); },
-            }, saving ? '保存中…' : '保存'),
-          ]),
-        ]),
+        scheduleOpen
+          ? null
+          : h('div', { key: 'tabs', className: 'nuaa-models-tabs', role: 'tablist', 'aria-label': 'NUAA 模型功能' }, tabButtons),
+        scheduleOpen
+          ? h('div', {
+            key: 'panel',
+            id: 'nuaa-schedule-panel',
+            className: 'nuaa-models-panel',
+            role: 'region',
+            'aria-labelledby': 'nuaa-schedule-title',
+          }, panelChildren)
+          : h('div', {
+            key: 'panel',
+            id: 'nuaa-models-panel-' + tab,
+            className: 'nuaa-models-panel',
+            role: 'tabpanel',
+            'aria-labelledby': 'nuaa-models-tab-' + tab,
+          }, panelChildren),
+        ...(scheduleOpen ? [] : sharedWarnings),
+        footerNode,
       ]),
     ]);
   }

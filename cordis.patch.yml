@@ -428,3 +428,14 @@
         # 可选：模型计价页「已记录的价格」表的 JSON 文件。默认只在内存中。
         # 只保存模型 id、时段说明、四项单价、备注与更新时间，不保存 prompt/响应/Key。
         # priceStorePath: 'C:\Users\your-name\.dsh\nuaa-gateway-prices.json'
+        # 可选：模型设置页「设置锁」与拉取到的模型名称的 JSON 文件。
+        # 默认保存到 <DSH_PROFILE_DIR>/nuaa-gateway-model-locks.json（无该环境变量时 ~/.dsh/nuaa-gateway-model-locks.json）；
+        # 保存 ids（锁定模型）、names（模型 id→网关显示名）与更新时间，不保存 prompt、响应或 Key。
+        # 启动时会从 names 读取模型名称，并从 DSH settings 已保存的 models[].name 回填缺失名称；
+        # 配置此项可覆盖默认路径；设为 false 则关闭持久化（仅当前 DSH 运行期内存）。
+        # modelLockStorePath: 'C:\Users\your-name\.dsh\nuaa-gateway-model-locks.json'
+        # 可选：模型计价页「高峰时段」自定义规则的 JSON 文件（只影响本机推断分桶，不改变网关实扣）。
+        # 默认保存到 <DSH_PROFILE_DIR>/nuaa-gateway-price-schedules.json（无该环境变量时 ~/.dsh/...）；
+        # 只保存模型 id、倍率、星期/起止时间与更新时间，不保存 prompt、响应或 Key。
+        # 配置此项可覆盖默认路径；设为 false 则关闭持久化（仅当前 DSH 运行期内存）。
+        # priceScheduleStorePath: 'C:\Users\your-name\.dsh\nuaa-gateway-price-schedules.json'

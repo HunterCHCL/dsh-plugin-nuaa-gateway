@@ -1,6 +1,8 @@
 'use strict';
 /** Client helpers and HTTP calls for the NUAA model visibility picker. */
-const { MODELS_PATH, OPEN_MODELS_EVENT, MODELS_CHANGED_EVENT } = require('./constants.cjs');
+const {
+  MODELS_PATH, MODELS_FETCH_PATH, MODEL_LOCKS_PATH, OPEN_MODELS_EVENT, MODELS_CHANGED_EVENT,
+} = require('./constants.cjs');
 
 const VENDOR_LABELS = {
   deepseek: 'DeepSeek',
@@ -106,6 +108,85 @@ async function writeModelState(enabled, revision, fetchImpl) {
   return writeModelConfig({ enabled }, revision, fetchImpl);
 }
 
+/** Explicitly ask the Host to pull GET /v1/models and merge its catalog overlay. */
+async function fetchGatewayCatalog(fetchImpl) {
+  const doFetch = fetchImpl || fetch;
+  let response;
+  try {
+    response = await doFetch(MODELS_FETCH_PATH, {
+      method: 'POST',
+      credentials: 'include',
+      cache: 'no-store',
+      headers: { 'content-type': 'application/json' },
+      body: '{}',
+    });
+  } catch (error) {
+    return {
+      ok: false,
+      error: 'FETCH_FAILED',
+      message: error instanceof Error ? error.message : String(error),
+    };
+  }
+  let body = null;
+  try { body = await response.json(); } catch (error) { body = null; }
+  if (body === null || typeof body !== 'object') {
+    return { ok: false, error: 'BAD_RESPONSE', status: response.status };
+  }
+  if (!response.ok && body.ok !== false) body.ok = false;
+  if (!body.ok && typeof body.error !== 'string') body.error = 'HTTP_' + String(response.status);
+  return body;
+}
+
+/** Read the Host-persisted settings lock snapshot. */
+async function readModelLocks(fetchImpl) {
+  const doFetch = fetchImpl || fetch;
+  let response;
+  try {
+    response = await doFetch(MODEL_LOCKS_PATH, { credentials: 'include', cache: 'no-store' });
+  } catch (error) {
+    return {
+      ok: false,
+      error: 'LOCK_READ_FAILED',
+      message: error instanceof Error ? error.message : String(error),
+    };
+  }
+  let body = null;
+  try { body = await response.json(); } catch (error) { body = null; }
+  if (body === null || typeof body !== 'object') {
+    return { ok: false, error: 'BAD_RESPONSE', status: response.status };
+  }
+  if (!response.ok && body.ok !== false) body.ok = false;
+  return body;
+}
+
+/** Replace the whole Host-side settings lock set. */
+async function writeModelLocks(ids, fetchImpl) {
+  const doFetch = fetchImpl || fetch;
+  let response;
+  try {
+    response = await doFetch(MODEL_LOCKS_PATH, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ ids: Array.isArray(ids) ? ids : [] }),
+    });
+  } catch (error) {
+    return {
+      ok: false,
+      error: 'LOCK_WRITE_FAILED',
+      message: error instanceof Error ? error.message : String(error),
+    };
+  }
+  let body = null;
+  try { body = await response.json(); } catch (error) { body = null; }
+  if (body === null || typeof body !== 'object') {
+    return { ok: false, error: 'BAD_RESPONSE', status: response.status };
+  }
+  if (!response.ok && body.ok !== false) body.ok = false;
+  if (!body.ok && typeof body.error !== 'string') body.error = 'HTTP_' + String(response.status);
+  return body;
+}
+
 let pendingReturnFocus = null;
 
 /** Ask the mounted overlay to open; remember where focus should return. */
@@ -145,6 +226,9 @@ module.exports = {
   readModelState,
   writeModelConfig,
   writeModelState,
+  fetchGatewayCatalog,
+  readModelLocks,
+  writeModelLocks,
   openModelPicker,
   takePendingReturnFocus,
   notifyModelsChanged,
