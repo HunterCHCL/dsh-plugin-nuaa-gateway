@@ -1,6 +1,7 @@
 /** NUAA model catalog and the settings-backed exposure selection. */
 import {
-  GATEWAY_LARGE_CONTEXT_LIMIT, GATEWAY_OUTPUT_TOKEN_CAP, GATEWAY_TOTAL_LIMIT, PRIMARY_PROVIDER,
+  GATEWAY_LARGE_CONTEXT_LIMIT, GATEWAY_MAX_COMPLETION_TOKENS, GATEWAY_OUTPUT_TOKEN_CAP,
+  GATEWAY_TOTAL_LIMIT, PRIMARY_PROVIDER,
 } from './constants.js';
 import { publicNuaaPricing } from './pricing.js';
 
@@ -72,7 +73,7 @@ const LARGE_CONTEXT_IDS = new Set(NUAA_LARGE_CONTEXT_MODEL_IDS);
  */
 export const NUAA_MODEL_LIMITS = Object.freeze(Object.fromEntries(ADVERTISED.map((entry) => [entry.id, {
   contextWindowMax: Math.min(entry.context, GATEWAY_LARGE_CONTEXT_LIMIT),
-  maxTokensMax: Math.min(entry.output, GATEWAY_LARGE_CONTEXT_LIMIT),
+  maxTokensMax: Math.min(entry.output, GATEWAY_LARGE_CONTEXT_LIMIT, GATEWAY_MAX_COMPLETION_TOKENS),
 }])));
 
 function effortMap() {
@@ -134,6 +135,68 @@ export function publicNuaaModels(catalog = null) {
 
 function jsonClone(value) {
   return JSON.parse(JSON.stringify(value));
+}
+
+/** Clamp a model entry's maxTokens to the gateway hard cap and below its contextWindow. */
+function clampedModelMaxTokens(model) {
+  if (model === null || typeof model !== 'object' || !Number.isSafeInteger(model.maxTokens)) return model;
+  const contextCap = Number.isSafeInteger(model.contextWindow) && model.contextWindow > 1
+    ? model.contextWindow - 1
+    : GATEWAY_MAX_COMPLETION_TOKENS;
+  const cap = Math.min(GATEWAY_MAX_COMPLETION_TOKENS, contextCap);
+  if (model.maxTokens <= cap) return model;
+  return { ...model, maxTokens: cap };
+}
+
+/**
+ * Clamp a provider request's maxTokens to the gateway hard cap. The returned
+ * copy is used by the llm/stream wrapper and preserves every other option.
+ */
+export function clampNuaaRequestMaxTokens(options) {
+  if (options === null || typeof options !== 'object') return options;
+  if (typeof options.maxTokens !== 'number' || !Number.isFinite(options.maxTokens)
+    || options.maxTokens <= GATEWAY_MAX_COMPLETION_TOKENS) {
+    return options;
+  }
+  return { ...options, maxTokens: GATEWAY_MAX_COMPLETION_TOKENS };
+}
+
+/**
+ * Repair maxTokens values already saved in DSH settings. Profiles written by
+ * older builds may contain a nominal 1024000 (or 1023999) cap that the gateway
+ * rejects; startup clamps them without touching any other field.
+ */
+export async function repairNuaaModelMaxTokens(ctx) {
+  const found = readDescriptor(ctx);
+  if (found.ok !== true) return found;
+  const { settings, location } = found;
+  if (settings.writable === false) return { ok: false, error: 'READ_ONLY' };
+  const models = Array.isArray(location.profile.models) ? location.profile.models : [];
+  let changed = 0;
+  const next = models.map((model) => {
+    const clamped = clampedModelMaxTokens(model);
+    if (clamped !== model) changed += 1;
+    return clamped;
+  });
+  if (changed === 0) return { ok: true, changed: 0 };
+  if (typeof settings.mutate !== 'function') return { ok: false, error: 'SETTINGS_UNSUPPORTED' };
+  try {
+    await settings.mutate(location.ns, [{
+      op: 'set',
+      path: [...location.settingsPath, 'models'],
+      value: next,
+    }], location.revision);
+  } catch (error) {
+    if (error !== null && typeof error === 'object' && error.code === 'SETTINGS_CONFLICT') {
+      return { ok: false, error: 'STALE' };
+    }
+    return {
+      ok: false,
+      error: 'SAVE_FAILED',
+      message: error instanceof Error ? error.message : String(error),
+    };
+  }
+  return { ok: true, changed };
 }
 
 function settingsOf(ctx) {

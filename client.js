@@ -1137,13 +1137,13 @@ window.__ModuleLoader__.load({
                   if (applied.skippedLocked > 0) parts.push('跳过 ' + String(applied.skippedLocked) + ' 个已锁定模型');
                   if (applied.skippedMissing > 0) parts.push('跳过 ' + String(applied.skippedMissing) + ' 个网关未返回或无标称值的模型');
                   if (applied.clamped > 0) {
-                    parts.push(String(applied.clamped) + ' 个模型的最大输出因必须小于上下文已下调为上下文 - 1');
+                    parts.push(String(applied.clamped) + ' 个模型的最大输出因必须小于上下文/不超过网关硬顶已下调');
                   }
                   message = parts.join('；') + '。';
                   if (merged.addedIds.length > 0) {
                     message += ' 同时发现 ' + String(merged.addedIds.length) + ' 个新模型，可在「模型选择」页勾选。';
                   }
-                  message += ' 保存前不会写入 DSH；标称值不等于实际硬顶，默认模型实测合计硬顶为 272144，请按需调小。';
+                  message += ' 保存前不会写入 DSH；标称值不等于实际硬顶（部分路由拒绝 max_completion_tokens > 393216，默认模型实测合计硬顶为 272144），请按需调小。';
                 } else {
                   const gatewayCount = result.summary && Number.isFinite(result.summary.gatewayCount)
                     ? result.summary.gatewayCount : merged.models.length;
@@ -2233,7 +2233,7 @@ window.__ModuleLoader__.load({
                 settingsChildren.push(h('p', { key: 'fetch-notice', className: 'nuaa-models-info', role: 'status' }, fetchNotice));
               }
               settingsChildren.push(h('p', { key: 'note', className: 'nuaa-models-note' },
-                '数值使用 tokens。上限来自网关目录标称值；「拉取模型设置」填入的是网关标称值，不等于实际硬顶（默认模型 deepseek-v4.1-flash 实测合计硬顶为 272144），请按需调小。设置锁只阻止拉取/恢复默认的自动替换，仍可手动编辑。'));
+                '数值使用 tokens。上限取网关目录标称值与已知硬顶的较小值（max_completion_tokens 部分路由上限 393216，默认模型 deepseek-v4.1-flash 实测合计硬顶为 272144）；「拉取模型设置」填入网关标称值后也会按上限钳制，请按需调小。设置锁只阻止拉取/恢复默认的自动替换，仍可手动编辑。'));
               panelChildren = settingsChildren;
             }
 
@@ -2677,11 +2677,11 @@ window.__ModuleLoader__.load({
             const fieldErrors = {};
             if (!context.ok) fieldErrors.contextWindow = context.error;
             else if (context.value > limitOf(model, 'contextWindow')) {
-              fieldErrors.contextWindow = '不能超过目录标称的 ' + String(limitOf(model, 'contextWindow')) + ' tokens';
+              fieldErrors.contextWindow = '不能超过上限 ' + String(limitOf(model, 'contextWindow')) + ' tokens';
             }
             if (!max.ok) fieldErrors.maxTokens = max.error;
             else if (max.value > limitOf(model, 'maxTokens')) {
-              fieldErrors.maxTokens = '不能超过目录标称的 ' + String(limitOf(model, 'maxTokens')) + ' tokens';
+              fieldErrors.maxTokens = '不能超过上限 ' + String(limitOf(model, 'maxTokens')) + ' tokens';
             }
             if (context.ok && max.ok && max.value >= context.value) {
               fieldErrors.maxTokens = '最大输出必须小于上下文长度';
@@ -2818,10 +2818,17 @@ window.__ModuleLoader__.load({
               max = current;
             }
             let maxValue = max.value;
+            let wasClamped = false;
             if (maxValue >= context.value) {
               maxValue = context.value - 1;
-              clamped += 1;
+              wasClamped = true;
             }
+            const maxLimit = limitOf(model, 'maxTokens');
+            if (maxValue > maxLimit) {
+              maxValue = maxLimit;
+              wasClamped = true;
+            }
+            if (wasClamped) clamped += 1;
             nextDraft[id] = {
               contextWindow: String(context.value),
               maxTokens: String(maxValue),

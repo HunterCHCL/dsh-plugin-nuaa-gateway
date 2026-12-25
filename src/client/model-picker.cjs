@@ -497,13 +497,13 @@ function createModelPicker(React, h) {
           if (applied.skippedLocked > 0) parts.push('跳过 ' + String(applied.skippedLocked) + ' 个已锁定模型');
           if (applied.skippedMissing > 0) parts.push('跳过 ' + String(applied.skippedMissing) + ' 个网关未返回或无标称值的模型');
           if (applied.clamped > 0) {
-            parts.push(String(applied.clamped) + ' 个模型的最大输出因必须小于上下文已下调为上下文 - 1');
+            parts.push(String(applied.clamped) + ' 个模型的最大输出因必须小于上下文/不超过网关硬顶已下调');
           }
           message = parts.join('；') + '。';
           if (merged.addedIds.length > 0) {
             message += ' 同时发现 ' + String(merged.addedIds.length) + ' 个新模型，可在「模型选择」页勾选。';
           }
-          message += ' 保存前不会写入 DSH；标称值不等于实际硬顶，默认模型实测合计硬顶为 272144，请按需调小。';
+          message += ' 保存前不会写入 DSH；标称值不等于实际硬顶（部分路由拒绝 max_completion_tokens > 393216，默认模型实测合计硬顶为 272144），请按需调小。';
         } else {
           const gatewayCount = result.summary && Number.isFinite(result.summary.gatewayCount)
             ? result.summary.gatewayCount : merged.models.length;
@@ -1593,7 +1593,7 @@ function createModelPicker(React, h) {
         settingsChildren.push(h('p', { key: 'fetch-notice', className: 'nuaa-models-info', role: 'status' }, fetchNotice));
       }
       settingsChildren.push(h('p', { key: 'note', className: 'nuaa-models-note' },
-        '数值使用 tokens。上限来自网关目录标称值；「拉取模型设置」填入的是网关标称值，不等于实际硬顶（默认模型 deepseek-v4.1-flash 实测合计硬顶为 272144），请按需调小。设置锁只阻止拉取/恢复默认的自动替换，仍可手动编辑。'));
+        '数值使用 tokens。上限取网关目录标称值与已知硬顶的较小值（max_completion_tokens 部分路由上限 393216，默认模型 deepseek-v4.1-flash 实测合计硬顶为 272144）；「拉取模型设置」填入网关标称值后也会按上限钳制，请按需调小。设置锁只阻止拉取/恢复默认的自动替换，仍可手动编辑。'));
       panelChildren = settingsChildren;
     }
 

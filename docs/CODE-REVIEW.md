@@ -303,3 +303,11 @@
 - **契约边界**：规则只影响本机推断与记录时段说明，不改变网关实际扣费；界面与文档保留「以 `/v1/me` 实扣为准」。旧规则观测不按新规则重算；恢复默认规则后可重新使用。文件只保存模型 id、倍率、星期/起止时间与时间戳，不含 prompt/响应/请求头/Key。
 - **验证**：新增 `test/cases/price-schedules.mjs` 12 条；更新 `host-surface.mjs`（八条路由）与 `client.mjs`（新 hooks 桩用例）；`npm test` → **143 passed / 0 failed**；`npm run build:client` 与 `node --check client.js` 通过。
 - **未验证**：真实浏览器/Dsh Desktop 的钟表弹层视觉、焦点/IME/窄屏与多标签页；真实 DSH profile 的 `priceScheduleStorePath` 重启持久化；真实网关扣费下按自定义时段推断（推断价不是账单）。hooks 桩不是 DOM/浏览器验收。
+
+## 19. 2.17.1 max_completion_tokens 硬顶与超限自动修复（2026-12-25）
+
+- **用户反馈**：有时出现 `INVALID_REQUEST 400: ... Range of max_completion_tokens should be [1, 393216]`。
+- **根因/证据**：真实会话日志（CKYF-2027、JLC-Sourcing-MCP）中失败请求的 `request/header.config` 为 `nuaa/deepseek-flash` + `maxTokens:1023999`；profile 保存该值。DSH `llm-pi-ai` 把模型条目显式 `maxTokens` 物化为默认 `max_completion_tokens`，而网关部分工具/回退路由只接受 `[1,393216]`。直连网关测试中同值有时 200（路由不同），解释「有时报错」。另测 `deepseek-v4.1-flash` 最多 272144、`minimax-m4` 最多 262144；未逐模型穷举全部路由。
+- **实现**：`constants.js` 新增 `GATEWAY_MAX_COMPLETION_TOKENS=393216` 与 `CLAMPED='__nuaaClamped'`；`models.js` 收紧 `NUAA_MODEL_LIMITS`、新增 `clampNuaaRequestMaxTokens` 与启动修复 `repairNuaaModelMaxTokens`（保留其它字段、带 revision、只读/冲突不写）；`gateway-catalog.js` 收紧内置/新增模型 `limits.maxTokensMax`；`plugin.js` 在 `apply` 触发修复、以 `{prepend:true}` 注册 `llm/stream` 并对超限请求用副本递归一次（不修改 DSH 冻结请求）；`model-preferences.cjs` 拉取设置再按 `limitOf(maxTokens)` 钳制，`model-picker.cjs` 更新提示；`client.js` 重新生成（237,201 bytes）。
+- **回归**：`models.mjs` 新增/更新 limits、拒绝 393217、启动修复 1023999/上下文钳制/只读/幂等、`apply` 修复与 `prepend`、运行时副本钳制与未超限直通；`catalog.mjs`/`client.mjs` 更新 393216 期望；`npm test` → **147 passed / 0 failed**。
+- **未验证**：真实 DSH 重启后启动自动 `settings.mutate` 的时机与 `llm-pi-ai` 重载；真实浏览器提示；`SMOKE_LIVE=1`；`../dist` 重建；全部 19 模型各路由的真实 `max_completion_tokens` 硬顶。

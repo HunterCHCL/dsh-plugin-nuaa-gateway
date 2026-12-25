@@ -1,11 +1,11 @@
 # NUAA 网关插件 · 部署文档
 
-- 插件名：`@local/dsh-nuaa-gateway`，版本 **2.17.0**
+- 插件名：`@local/dsh-nuaa-gateway`，版本 **2.17.1**
 - 目标 DSH：`^0.3.0-rc.2`（`package.json` 的 `engines.dsh`；本机 0.3.0-rc.2 验证）
 - 形态：DSH bundle = 补丁 + Host 插件（`src/host/*`）+ Client 插件（源码 `src/client/*`，`client.js` 为生成物）
 - 作用：19 个 NUAA 模型 + 思考档位 + 模型可见性选择器、零输出失败的原路重试 + 询问式回退、5 个诊断/校园工具、输入框校园状态/额度灯
 
-> 本文已按 2.17.0 更新。旧文档里的 `Authorization: !!js` 头、`maxTokens: 262144`、`1,000,000` 有效上下文、“四个工具”、或“nuaa 只有 deepseek-v4.1-flash、没有思考档位/选择器”的描述都已过期，请勿沿用。
+> 本文已按 2.17.1 更新。旧文档里的 `Authorization: !!js` 头、`maxTokens: 262144`、`1,000,000` 有效上下文、“四个工具”、或“nuaa 只有 deepseek-v4.1-flash、没有思考档位/选择器”的描述都已过期，请勿沿用。
 
 ## 1. 插件能力
 
@@ -21,7 +21,7 @@
 | 推理默认 | `providers.nuaa.reasoning: high`；`off` 经 `thinking.type=disabled` 关闭思考，其余档位用 `thinking.type=enabled` + `reasoning_effort` |
 | `insert nuaa-gateway` | `config.apiKeyEnv: NUAA_GATEWAY_KEY`，可选 `easyConnectPath`、`usageStorePath`、`priceStorePath`、`priceScheduleStorePath`、`modelLockStorePath`（后两者默认写入 `<DSH_PROFILE_DIR>/nuaa-gateway-*.json`；`false` 关闭持久化） |
 
-限制说明：`deepseek-v4.1-flash` 实测网关把「输入 + max_tokens」合并限制在 **272144**。DSH 0.3.x 的压缩阈值按 `contextWindow` 计算：写 1,000,000 会让压缩约 80 万 token 才触发，而输入超过约 141072 就会被网关拒绝；默认 `deepseek-v4.1-flash` 写 272144 后阈值约 75536，可先压缩再请求。2026-12-14 按用户要求，`deepseek-flash`、`deepseek-v4-pro-0813`、`deepseek/deepseek-v4-pro-0813`、`deepseek/deepseek-v4.1-flash` 改为目录标称的 **1024000**；它们的网关实际合计硬顶尚未逐模型实测，`maxTokens` 仍封顶 131072。其它模型继续用 `min(目录 context_window, 272144)` 保守封顶；`kimi-k2.7-code-highspeed` 因目录标称 256000，取 256000。不要把默认模型改回目录里标称的 1,000,000。
+限制说明：`deepseek-v4.1-flash` 实测网关把「输入 + max_tokens」合并限制在 **272144**。DSH 0.3.x 的压缩阈值按 `contextWindow` 计算：写 1,000,000 会让压缩约 80 万 token 才触发，而输入超过约 141072 就会被网关拒绝；默认 `deepseek-v4.1-flash` 写 272144 后阈值约 75536，可先压缩再请求。2026-12-14 按用户要求，`deepseek-flash`、`deepseek-v4-pro-0813`、`deepseek/deepseek-v4-pro-0813`、`deepseek/deepseek-v4.1-flash` 改为目录标称的 **1024000**；它们的网关实际合计硬顶尚未逐模型实测，`maxTokens` 仍封顶 131072。其它模型继续用 `min(目录 context_window, 272144)` 保守封顶；`kimi-k2.7-code-highspeed` 因目录标称 256000，取 256000。不要把默认模型改回目录里标称的 1,000,000。2026-12-25 起，`maxTokens`（含「拉取模型设置」写入值）还受 `GATEWAY_MAX_COMPLETION_TOKENS = 393216` 硬顶约束，profile 中已保存的超限值会在插件启动时自动钳制；网关部分路由的 `max_completion_tokens` 实际只接受 `[1, 393216]`。
 
 补丁中还包含 `aliyun` provider 的一组模型（与 NUAA 路由无直接关系，但同属本 bundle 的补丁内容）。
 

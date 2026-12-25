@@ -33,6 +33,8 @@ export const FALLBACK_MODEL = 'deepseek-flash';
 export const PROBE = '__nuaaProbe';
 /** Marker this plugin's own primary retry sets, so the wrapper does not recurse. */
 export const RETRY = '__nuaaRetry';
+/** Marker for a request already clamped by this plugin (prevents recursive re-entry). */
+export const CLAMPED = '__nuaaClamped';
 /** Primary attempt budget: the initial call plus two retries. */
 export const PRIMARY_ATTEMPTS = 3;
 /** Backoff after each failed primary attempt; the last value repeats. */
@@ -65,6 +67,14 @@ export const GATEWAY_TOTAL_LIMIT = 272144;
 export const GATEWAY_LARGE_CONTEXT_LIMIT = 1024000;
 /** Output cap for each NUAA model; leaves room for input under the combined limit. */
 export const GATEWAY_OUTPUT_TOKEN_CAP = 131072;
+/**
+ * Hard upper bound the gateway accepts for max_completion_tokens on the
+ * tool-enabled / fallback routes observed on 2026-12-25: requests above
+ * 393216 are rejected with `Range of max_completion_tokens should be [1, 393216]`.
+ * The gateway catalog's nominal max_tokens can be larger, so settings and the
+ * runtime guard never allow a larger output cap.
+ */
+export const GATEWAY_MAX_COMPLETION_TOKENS = 393216;
 /** Upper bound for a /me response body we are willing to buffer. */
 export const MAX_ACCOUNT_BODY_BYTES = 1024 * 1024;
 /** Timeout for the explicit gateway model catalog fetch. */

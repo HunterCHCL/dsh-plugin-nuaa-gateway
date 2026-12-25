@@ -11,7 +11,8 @@
 import http from 'node:http';
 import https from 'node:https';
 import {
-  GATEWAY_CATALOG_TIMEOUT_MS, GATEWAY_OUTPUT_TOKEN_CAP, GATEWAY_TOTAL_LIMIT,
+  GATEWAY_CATALOG_TIMEOUT_MS, GATEWAY_MAX_COMPLETION_TOKENS, GATEWAY_OUTPUT_TOKEN_CAP,
+  GATEWAY_TOTAL_LIMIT,
   MAX_GATEWAY_CATALOG_BODY_BYTES,
 } from './constants.js';
 import { gatewayBase, resolveGatewayKey } from './quota.js';
@@ -197,7 +198,10 @@ function builtinEntry(model, raw, missing, persistedName) {
     limits.contextWindowMax = Math.max(model.contextWindow, advertisedContext);
   }
   if (advertisedMax !== null) {
-    limits.maxTokensMax = Math.max(model.maxTokens, advertisedMax);
+    limits.maxTokensMax = Math.min(
+      Math.max(model.maxTokens, advertisedMax),
+      GATEWAY_MAX_COMPLETION_TOKENS,
+    );
   }
   return {
     ...model,
@@ -237,7 +241,10 @@ function extraEntry(raw) {
     reasoningEfforts: effortMap(),
     limits: {
       contextWindowMax: Math.max(contextWindow, advertisedContext !== null ? advertisedContext : contextWindow),
-      maxTokensMax: Math.max(maxTokens, advertisedMax !== null ? advertisedMax : maxTokens),
+      maxTokensMax: Math.min(
+        Math.max(maxTokens, advertisedMax !== null ? advertisedMax : maxTokens),
+        GATEWAY_MAX_COMPLETION_TOKENS,
+      ),
     },
     source: 'gateway',
     gateway: {

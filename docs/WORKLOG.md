@@ -441,3 +441,26 @@
 - 文档/版本：`package.json`/CHANGELOG 2.17.0；README、DEPLOY、ARCHITECTURE（§3.6/§3.9/§8.4/§12）、CODE-REVIEW §18、HANDOFF、AGENTS 同步。
 
 **未验证**：真实浏览器/Dsh Desktop 钟表弹层视觉、焦点/键盘/IME/窄屏与多标签页；真实 profile 的 `priceScheduleStorePath` 重启持久化；真实网关扣费下按自定义规则推断。hooks 桩不是 DOM 测试；未运行 `SMOKE_LIVE=1`，未重建 workspace 外 `dist`。
+
+## 2026-12-25 · max_completion_tokens 超限报错修复（v2.17.0 → v2.17.1）
+
+**用户反馈**：有时出现 `INVALID_REQUEST 400: ... {"code":"invalid_parameter_error","message":"Range of max_completion_tokens should be [1, 393216]","type":"invalid_request_error"}`。
+
+**定位**：
+
+- 解压并搜索本机 DSH 会话日志（`~/.dsh/sessions/*/*/session.v4.jsonl.zstd`，多帧 zstd），在 `CKYF-2027` 与 `JLC-Sourcing-MCP` 历史会话的 `assistant/attempt` / `turn/end` 中找到同一报错；对应 `request/header.config` 均为 `{provider:'nuaa', model:'deepseek-flash', maxTokens:1023999}`，当前 profile 的 `providers.nuaa.models` 也保存了该值。
+- DSH `llm-pi-ai` 会把模型条目显式 `maxTokens` 物化为请求默认 `max_completion_tokens`；`pi-ai` 仅在 `model.contextWindow` 内钳制。用户 profile 中 `deepseek-flash.contextWindow=1024000`，因此实际发送接近 102 万 tokens。
+- 用本机已存 Key 直连真实网关（不打印 Key）探测：`deepseek-flash` 的 `max_completion_tokens=1023999` 有时返回 200（含完整 system/tools 形状），部分请求/会话报 `[1,393216]`，与「有时报错」一致；另测 `deepseek-v4.1-flash` 报最多 272144，`minimax-m4` 报最多 262144。未逐一探测所有 19 模型的所有路由。
+
+**修改（计划与实际一致）**：
+
+- Host：`src/host/constants.js` 新增 `GATEWAY_MAX_COMPLETION_TOKENS=393216` 与 `CLAMPED='__nuaaClamped'`；`src/host/models.js` 收紧 `NUAA_MODEL_LIMITS`，新增 `clampNuaaRequestMaxTokens`、`repairNuaaModelMaxTokens`；`src/host/gateway-catalog.js` 的 `limits.maxTokensMax` 收紧；`src/host/plugin.js` 在 `apply` 中触发启动修复，并以 `{prepend:true}` 注册 `llm/stream`，对超限 `maxTokens` 使用副本递归一次并带标记，不修改 DSH 冻结请求；`src/host/testing.js` 导出新函数。
+- Client：`src/client/model-preferences.cjs` 的 `applyFetchedSettings` 除 `max >= context` 外再按 `limitOf(model,'maxTokens')` 钳制（去重计数）；校验错误改为「不能超过上限」；`src/client/model-picker.cjs` 的拉取/设置提示补充 393216 硬顶；重新生成 `client.js`（237,201 bytes）。
+- 测试：`test/fixtures/host.mjs` 记录 `ctx.on` 的 options 并返回 `apply` 的 Promise；`test/cases/models.mjs` 新增 4 条覆盖硬顶 limits/拒绝保存 393217、启动修复 1023999 与 `contextWindow - 1` 钳制/只读跳过/幂等、`plugin.apply` 自动修复与 `prepend`、`llm/stream` 超限副本递归与未超限直通；`test/cases/catalog.mjs` 与 `test/cases/client.mjs` 更新拉取设置期望为 393216。
+- 文档/版本：`package.json` → 2.17.1；CHANGELOG、README、DEPLOY、AGENTS 不变量 1/18、ARCHITECTURE（§3.1/§3.5/§8.4/§12 与验证边界）、HANDOFF、NUAA-API-FINDINGS、API-KEY-GUIDE 同步。
+
+**验证**：
+
+- `npm run build:client` → `client.js` 237,201 bytes；`npm test` → **147 passed / 0 failed**（exit 0，默认离线）；`npm test` 中 `client.js` 与源码字节一致。测试数由 143 增至 147。
+- 真实网关探测（2026-12-25，只读/极小 chat，未打印 Key）：会话日志确认失败配置；直连验证 `deepseek-flash` 的 1023999 请求在部分路由 200、用户会话中报 `[1,393216]`；`deepseek-v4.1-flash` 与 `minimax-m4` 分别给出 272144 / 262144 上限。
+- **未验证**：真实 DSH 重启后 `plugin.apply` 内 `repairNuaaModelMaxTokens` 是否在 settings 服务可用时成功写入 profile 并立即重载 `llm-pi-ai`；真实浏览器设置提示与保存；`SMOKE_LIVE=1` 整包；`../dist` 未重建（仍在 workspace 之外，dist 文件仍是 2.12.0）。当前真实 profile 的 `deepseek-flash.maxTokens` 仍需用户重启 DSH/重载插件触发起始修复，或手动在模型设置保存一次，才会永久变为 393216。

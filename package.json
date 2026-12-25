@@ -1,6 +1,6 @@
 {
   "name": "@local/dsh-nuaa-gateway",
-  "version": "2.17.0",
+  "version": "2.17.1",
   "private": true,
   "description": "NUAA gateway in one bundle: registers the nuaa route with all 19 gateway models and reasoning levels, retries retryable failures, then asks before falling back to DeepSeek official, and ships a right-click three-tab model menu (selection with explicit gateway catalog fetch, locally monitored usage/inferred prices with editable per-model peak schedules, per-model limits/default reasoning with explicit advertised-settings fetch and per-model settings locks, recorded slot prices) plus the health, route, campus and resolver-diagnostic tools.",
   "type": "module",

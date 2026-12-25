@@ -25,8 +25,8 @@ import { resetState, state, stickySnapshot } from './state.js';
 import { abortableDelay, isAborted, raceTimeout } from './abort.js';
 import {
   NUAA_DEFAULT_REASONING, NUAA_LARGE_CONTEXT_MODEL_IDS, NUAA_MODEL_IDS, NUAA_MODEL_LIMITS, NUAA_MODELS,
-  NUAA_REASONING_EFFORTS, nuaaModelConfig, publicNuaaModels, readNuaaModelState, saveNuaaModelSelection,
-  saveNuaaModelState,
+  NUAA_REASONING_EFFORTS, clampNuaaRequestMaxTokens, nuaaModelConfig, publicNuaaModels, readNuaaModelState,
+  repairNuaaModelMaxTokens, saveNuaaModelSelection, saveNuaaModelState,
 } from './models.js';
 import {
   createGatewayCatalog, fetchGatewayModels, gatewayModelsUrl, parseGatewayModels,
@@ -123,6 +123,8 @@ export const __testing = {
   publicNuaaModels,
   publicNuaaPricing,
   readNuaaModelState,
+  clampNuaaRequestMaxTokens,
+  repairNuaaModelMaxTokens,
   saveNuaaModelSelection,
   saveNuaaModelState,
   createGatewayCatalog,

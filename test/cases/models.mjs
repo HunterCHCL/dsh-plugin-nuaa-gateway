@@ -394,6 +394,108 @@ export async function run({ check, equal, assert, deepEqual }) {
     deepEqual(custom.settings['deepseek-v4.1-flash'], { contextWindow: 333333, maxTokens: 22222 });
   });
 
+  await check('maxTokens 硬顶 393216：模型 limits 收紧并拒绝保存超限设置', async () => {
+    equal(t.GATEWAY_MAX_COMPLETION_TOKENS, 393216);
+    equal(t.NUAA_MODEL_LIMITS['deepseek-flash'].maxTokensMax, 393216);
+    equal(t.NUAA_MODEL_LIMITS['deepseek-v4.1-flash'].maxTokensMax, 384000);
+    equal(t.NUAA_MODEL_LIMITS['minimax-m4'].maxTokensMax, 256000);
+    equal(t.NUAA_MODEL_LIMITS['step-5-preview'].maxTokensMax, 64000);
+
+    const fx = makeSettingsFixture();
+    const rejected = await t.saveNuaaModelState(fx.ctx, {
+      enabled: ['deepseek-flash'],
+      settings: { 'deepseek-flash': { maxTokens: 393217 } },
+    }, 7);
+    equal(rejected.ok, false);
+    equal(rejected.error, 'MAX_TOKENS_TOO_LARGE');
+    equal(rejected.limit, 393216);
+    equal(fx.calls.length, 0, '超限设置不能写入 settings');
+  });
+
+  await check('启动修复：自动钳制已保存的 1023999 等超限 maxTokens，保留其它字段且可重复执行', async () => {
+    const profile = baseProfile();
+    const flash = profile.models.find((model) => model.id === 'deepseek-flash');
+    flash.contextWindow = 1024000;
+    flash.maxTokens = 1023999;
+    flash.name = 'DeepSeek flash（最新1214版）';
+    profile.models.push({
+      id: 'gateway-low-context', name: 'Low Context', contextWindow: 300000, maxTokens: 400000,
+      input: ['text'],
+    });
+    const fx = makeSettingsFixture({ profile });
+    const repaired = await t.repairNuaaModelMaxTokens(fx.ctx);
+    equal(repaired.ok, true);
+    equal(repaired.changed, 2);
+    equal(fx.calls.length, 1);
+    const storedFlash = fx.models().find((model) => model.id === 'deepseek-flash');
+    equal(storedFlash.maxTokens, 393216);
+    equal(storedFlash.contextWindow, 1024000);
+    equal(storedFlash.name, 'DeepSeek flash（最新1214版）');
+    const storedLow = fx.models().find((model) => model.id === 'gateway-low-context');
+    equal(storedLow.maxTokens, 299999, '还必须小于上下文');
+    const again = await t.repairNuaaModelMaxTokens(fx.ctx);
+    equal(again.ok, true);
+    equal(again.changed, 0);
+    equal(fx.calls.length, 1, '没有变化时不应再次写入');
+
+    const readOnly = makeSettingsFixture({ profile, writable: false });
+    const skipped = await t.repairNuaaModelMaxTokens(readOnly.ctx);
+    equal(skipped.ok, false);
+    equal(skipped.error, 'READ_ONLY');
+    equal(readOnly.calls.length, 0);
+  });
+
+  await check('插件 apply 时触发超限值修复，并把 llm/stream 监听器前置', async () => {
+    const profile = baseProfile();
+    profile.models.find((model) => model.id === 'deepseek-flash').maxTokens = 1023999;
+    const fx = makeSettingsFixture({ profile });
+    const fixture = createHostFixture({
+      get: fx.ctx.get,
+      llm: { stream() { throw new Error('not used'); }, listProviders() { return []; } },
+    });
+    await fixture.applied;
+    equal(fx.models().find((model) => model.id === 'deepseek-flash').maxTokens, 393216);
+    deepEqual(fixture.streamHookOptions, { prepend: true });
+  });
+
+  await check('llm/stream 对未修复的超限 maxTokens 递归钳制并保留原请求对象', async () => {
+    const fixture = createHostFixture({});
+    const seen = [];
+    let finalStreamCalls = 0;
+    const finalStream = async function* () {
+      finalStreamCalls += 1;
+      yield { type: 'finish', reason: { kind: 'stop' } };
+    };
+    fixture.llm.stream = (options) => {
+      seen.push(options);
+      return fixture.streamHook(options, () => finalStream());
+    };
+    const original = Object.freeze({
+      provider: 'nuaa', model: 'deepseek-flash', maxTokens: 1023999, messages: [],
+      signal: new AbortController().signal,
+    });
+    const chunks = [];
+    for await (const chunk of fixture.streamHook(original, () => {
+      throw new Error('outer next must not be used for a clamped request');
+    })) chunks.push(chunk);
+    equal(seen.length, 1, '应通过 ctx.llm.stream 重新进入 waterfall 一次');
+    equal(seen[0].maxTokens, 393216);
+    equal(seen[0].__nuaaClamped, true);
+    equal(original.maxTokens, 1023999, '原始冻结请求不能被修改');
+    equal(finalStreamCalls, 1);
+    equal(chunks.length, 1);
+
+    const safe = Object.freeze({
+      provider: 'nuaa', model: 'deepseek-flash', maxTokens: 393216, messages: [],
+    });
+    let safeChunks = 0;
+    for await (const chunk of fixture.streamHook(safe, () => finalStream())) {
+      if (chunk !== undefined) safeChunks += 1;
+    }
+    equal(seen.length, 1, '未超限请求不应再次进入 ctx.llm.stream');
+    equal(safeChunks, 1);
+  });
+
   await check('保存逐模型上限与默认思考档位，保留字段并支持 provider-row 路径', async () => {
     const profile = baseProfile();
     profile.models[0] = { ...profile.models[0], name: 'My Custom Flash' };

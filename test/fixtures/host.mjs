@@ -9,6 +9,7 @@ export function createHostFixture(options = {}) {
   const routes = new Map();
   const tools = new Map();
   let streamHook = null;
+  let streamHookOptions = null;
   const get = options.get ?? (() => undefined);
   const connection = {
     fetch: {
@@ -24,7 +25,12 @@ export function createHostFixture(options = {}) {
     listProviders() { return []; },
   };
   const ctx = {
-    on(event, fn) { if (event === 'llm/stream') streamHook = fn; },
+    on(event, fn, options) {
+      if (event === 'llm/stream') {
+        streamHook = fn;
+        streamHookOptions = options ?? null;
+      }
+    },
     inject(deps, cb) {
       if (deps.includes('connection') && options.connection !== false) {
         cb({
@@ -51,8 +57,8 @@ export function createHostFixture(options = {}) {
   if (config.priceScheduleStorePath === undefined) {
     config.priceScheduleStorePath = false;
   }
-  plugin.apply(ctx, config);
-  return { ctx, routes, tools, streamHook, llm };
+  const applied = plugin.apply(ctx, config);
+  return { ctx, routes, tools, streamHook, streamHookOptions, llm, applied };
 }
 
 /** Deny any fallback call and report whether it happened. */

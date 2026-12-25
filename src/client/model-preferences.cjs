@@ -62,11 +62,11 @@ function validateSettingsDraft(draft, models, enabled) {
     const fieldErrors = {};
     if (!context.ok) fieldErrors.contextWindow = context.error;
     else if (context.value > limitOf(model, 'contextWindow')) {
-      fieldErrors.contextWindow = '不能超过目录标称的 ' + String(limitOf(model, 'contextWindow')) + ' tokens';
+      fieldErrors.contextWindow = '不能超过上限 ' + String(limitOf(model, 'contextWindow')) + ' tokens';
     }
     if (!max.ok) fieldErrors.maxTokens = max.error;
     else if (max.value > limitOf(model, 'maxTokens')) {
-      fieldErrors.maxTokens = '不能超过目录标称的 ' + String(limitOf(model, 'maxTokens')) + ' tokens';
+      fieldErrors.maxTokens = '不能超过上限 ' + String(limitOf(model, 'maxTokens')) + ' tokens';
     }
     if (context.ok && max.ok && max.value >= context.value) {
       fieldErrors.maxTokens = '最大输出必须小于上下文长度';
@@ -203,10 +203,17 @@ function applyFetchedSettings(draft, models, enabled, lockedIds) {
       max = current;
     }
     let maxValue = max.value;
+    let wasClamped = false;
     if (maxValue >= context.value) {
       maxValue = context.value - 1;
-      clamped += 1;
+      wasClamped = true;
     }
+    const maxLimit = limitOf(model, 'maxTokens');
+    if (maxValue > maxLimit) {
+      maxValue = maxLimit;
+      wasClamped = true;
+    }
+    if (wasClamped) clamped += 1;
     nextDraft[id] = {
       contextWindow: String(context.value),
       maxTokens: String(maxValue),

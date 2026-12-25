@@ -550,7 +550,7 @@ export async function run({ check, equal, assert, deepEqual, root }) {
         displayName: model.id === 'deepseek-flash' ? 'DeepSeek flash（最新1214版）' : model.name,
         vendor: model.vendor,
         contextWindow: model.limits.contextWindowMax,
-        maxTokens: model.limits.maxTokensMax,
+        maxTokens: model.id === 'deepseek-flash' ? 1024000 : model.limits.maxTokensMax,
         inputModalities: [...model.input],
         missing: false,
       },
@@ -680,14 +680,14 @@ export async function run({ check, equal, assert, deepEqual, root }) {
       equal(contextInput.props.value, '333333', '锁定模型的上下文不应被覆盖');
       equal(maxInput.props.value, '22222', '锁定模型的最大输出不应被覆盖');
       equal(nodes.find((node) => node.props['aria-label'] === '上下文长度：DeepSeek flash（最新1214版）').props.value, '1024000');
-      equal(nodes.find((node) => node.props['aria-label'] === '最大输出长度：DeepSeek flash（最新1214版）').props.value, '1023999',
-        'max>=context 应钳制为 context-1');
+      equal(nodes.find((node) => node.props['aria-label'] === '最大输出长度：DeepSeek flash（最新1214版）').props.value, '393216',
+        '超过网关硬顶应钳制为 393216');
       equal(nodes.find((node) => node.props['aria-label'] === '上下文长度：GLM-5.3').props.value, '1000000');
       equal(nodes.find((node) => node.props['aria-label'] === '最大输出长度：GLM-5.3').props.value, '128000');
       equal(nodes.find((node) => node.props['aria-label'] === '上下文长度：Gateway New').props.value, '200000');
       equal(nodes.find((node) => node.props['aria-label'] === '最大输出长度：Gateway New').props.value, '100000');
       assert(treeText(harness.tree()).includes('跳过 1 个已锁定模型'), '应提示锁定跳过数量');
-      assert(treeText(harness.tree()).includes('最大输出因必须小于上下文已下调'), '应提示钳制原因');
+      assert(treeText(harness.tree()).includes('最大输出因必须小于上下文/不超过网关硬顶已下调'), '应提示钳制原因');
 
       nodes = flattenNodes(harness.tree());
       const resetAll = nodes.find((node) => node.type === 'button' && treeText(node) === '恢复全部默认');

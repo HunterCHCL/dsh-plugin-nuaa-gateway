@@ -1,22 +1,31 @@
 # HANDOFF — 当前状态与交接
 
-> 最后更新：2026-12-17。本文件只讲当前可接力的状态；历史见 [WORKLOG.md](./WORKLOG.md)，协作约束见 [AGENTS.md](../AGENTS.md)。
+> 最后更新：2026-12-25。本文件只讲当前可接力的状态；历史见 [WORKLOG.md](./WORKLOG.md)，协作约束见 [AGENTS.md](../AGENTS.md)。
 
 ## 1. 快照
 
 | 项 | 值 |
 |---|---|
-| 插件版本 | `2.17.0`（`package.json`） |
+| 插件版本 | `2.17.1`（`package.json`） |
 | 目标 DSH | `^0.3.0-rc.2`（本机 0.3.0-rc.2） |
-| 本轮完成 | 2.17.0：模型计价页只读高峰时段文字改为可点击打开独立编辑页（周一至周日、每天多个起止时段、24 小时钟面选择、统一倍率、复制、校验、恢复默认）；自定义规则影响本机推断分桶并默认持久化到 `<DSH_PROFILE_DIR>/nuaa-gateway-price-schedules.json`（`priceScheduleStorePath` 覆盖、`false` 仅内存）；旧规则观测不参与新规则推断（`skippedStaleSchedules`），恢复默认后重新可用。保留 2.16.x 拉取模型/设置锁与 2.15.0 价格表 |
-| 离线测试 | **143 passed / 0 failed**（`npm test`；默认不访问外网，仅 127.0.0.1 假服务与临时目录） |
-| Client bundle | 已由 `src/client/*.cjs` 生成（236,828 bytes）；`test/cases/client.mjs` 校验字节一致，hooks 桩渲染覆盖加载/切页/价格表/设置/拉取/锁/钳制与高峰时段编辑页 |
+| 本轮完成 | 2.17.1：修复 `Range of max_completion_tokens should be [1, 393216]`。`GATEWAY_MAX_COMPLETION_TOKENS=393216` 收紧 `NUAA_MODEL_LIMITS`、网关目录 limits、后端/Client 校验与「拉取模型设置」；插件启动时 `repairNuaaModelMaxTokens` 用 `settings.mutate` 自动钳制 profile 中超限的 `maxTokens`；`llm/stream` 以前置监听器 + `__nuaaClamped` 标记做运行时兜底。保留 2.17.0 时段编辑页与 2.16.x 拉取/设置锁 |
+| 离线测试 | **147 passed / 0 failed**（`npm test`；默认不访问外网，仅 127.0.0.1 假服务与临时目录） |
+| Client bundle | 已由 `src/client/*.cjs` 生成（237,201 bytes）；`test/cases/client.mjs` 校验字节一致，hooks 桩渲染覆盖加载/切页/价格表/设置/拉取/锁/钳制与高峰时段编辑页 |
 | 真实价格 | 2026-12-14 再次对照实时 `GET /v1/models`（200，19 模型）：本地快照的 19 项 base tiers 与 schedule 全一致。**2.14.0 的推断价没有用真实 Key 在真实扣费下验证**；2.15.0 价格表与 2.16.0 新模型都不改变基准价快照 |
-| 真实 DSH settings | **未在运行中的 DSH 上点过保存**：用同形状 fake `SettingsForms` 单测 + 读取 DSH 0.3.0-rc.2 源码；2.16.0 新模型写入同样只经 `settings.mutate`，未在真实 profile 手测 |
+| 真实 DSH settings | **未在运行中的 DSH 上点过保存**：用同形状 fake `SettingsForms` 单测 + 读取 DSH 0.3.0-rc.2 源码；2.16.0 新模型写入与 2.17.1 启动自动修复同样只经 `settings.mutate`，未在真实 profile 手测 |
 | 浏览器 UI | **未做真实浏览器视觉/焦点/IME/多标签页手测**；hooks 桩渲染测试覆盖新高峰时段编辑页/钟表弹层触发逻辑，但不等于真实浏览器 |
-| 构建产物 | **dist 仍是 2.12.0 的产物**（`../dist/dsh-plugin-nuaa-gateway` 71 个文件、约 26.89 MB；zip 约 26.24 MB）。**2.13.0～2.17.0 都没有重新构建/打包**：`../dist` 在会话 workspace 之外，需要另行批准后运行 `node scripts/build.mjs`；本轮 `npm run build:client` 成功写出 `client.js`，字节一致测试通过 |
+| 构建产物 | **dist 仍是 2.12.0 的产物**（`../dist/dsh-plugin-nuaa-gateway` 71 个文件、约 26.89 MB；zip 约 26.24 MB）。**2.13.0～2.17.1 都没有重新构建/打包**：`../dist` 在会话 workspace 之外，需要另行批准后运行 `node scripts/build.mjs`；本轮 `npm run build:client` 成功写出 `client.js`（237,201 bytes），字节一致测试通过 |
 
-## 2. 2.16.0～2.17.0 网关拉取模型、设置锁与计价时段规则（可直接接力）
+## 2. 2.16.0～2.17.1 网关拉取模型、设置锁、计价时段规则与 maxTokens 硬顶（可直接接力）
+
+### 2.17.1 max_completion_tokens 硬顶与超限自动修复（2026-12-25）
+
+- **用户反馈**：有时报 `INVALID_REQUEST 400: ... Range of max_completion_tokens should be [1, 393216]`。排查真实会话日志（`CKYF-2027` 与 `JLC-Sourcing-MCP` 的历史会话）都显示 `nuaa/deepseek-flash` 请求 config 为 `maxTokens: 1023999`；profile `providers.nuaa.models` 当前也保存该值。DSH `llm-pi-ai` 会把显式配置的 `maxTokens` 物化为默认 `max_completion_tokens`。
+- **根因与实测**：直连网关用本机 Key 探测，`deepseek-flash` 在 `max_completion_tokens=1023999` 时有时 200（工具/系统提示完整请求也通过），但在用户会话中 400 报 `[1,393216]`，说明网关会按路由/后端切换，同一配置会间歇性报错。另测到 `deepseek-v4.1-flash` 最多 272144、`minimax-m4` 最多 262144；未逐一验证 19 个模型的所有路由硬顶。
+- **Host**：`constants.js` 新增 `GATEWAY_MAX_COMPLETION_TOKENS=393216` 与 `CLAMPED='__nuaaClamped'`；`models.js` 的 `NUAA_MODEL_LIMITS`、`gateway-catalog.js` 的 limits 收紧到 `min(标称, 393216)`；`models.js` 新增 `clampNuaaRequestMaxTokens`、`repairNuaaModelMaxTokens`（读取 profile、保留其它字段、带 revision 调 `settings.mutate`、冲突/只读不写）；`plugin.js` 在 `apply` 末尾触发修复，并以 `{prepend:true}` 注册 `llm/stream` 监听器，对仍未修复的超限 `maxTokens` 用副本递归一次（带 `__nuaaClamped`，不修改 DSH 冻结请求）。
+- **Client**：`model-preferences.cjs` 的 `applyFetchedSettings` 在上下文钳制后再按 `limitOf(model,'maxTokens')` 钳制并去重计数；校验报错改为「不能超过上限」；`model-picker.cjs` 的拉取/设置提示写明 393216 硬顶。`client.js` 重新生成（237,201 bytes）。
+- **测试**：`models.mjs` 新增/更新硬顶 limits、拒绝保存 393217、启动修复 1023999/上下文钳制/只读跳过/幂等、`plugin.apply` 自动修复与 `prepend`、超限请求递归钳制与未超限直通；`catalog.mjs`/`client.mjs` 更新拉取钳制期望；`npm test` → **147 passed / 0 failed**。
+- **未验证**：真实 DSH 重启后启动自动 `settings.mutate` 是否在 settings 服务就绪时写入 profile 并立即触发 `llm-pi-ai` 重载；真实浏览器设置提示与保存；`SMOKE_LIVE=1` 整包；`../dist` 未重建。真实 profile 的 `maxTokens: 1023999` 仍存在，直到插件被重新加载/DSH 重启执行启动修复或用户手动保存。
 
 ### 2.17.0 模型计价高峰时段编辑页（2026-12-17）
 
@@ -124,11 +133,11 @@
 ## 3. 验证状态（可复现）
 
 ```powershell
-npm run build:client                     # 生成 client.js（2.17.0 本轮成功写出 236,828 bytes）
-npm test                                  # 143 passed / 0 failed，exit 0（默认离线）
+npm run build:client                     # 生成 client.js（2.17.1 本轮成功写出 237,201 bytes）
+npm test                                  # 147 passed / 0 failed，exit 0（默认离线）
 node --check client.js
 node scripts/build.mjs --dry-run
-node scripts/build.mjs                    # 2.13.0～2.17.0 未跑：dist 仍是 2.12.0 的 71 文件/26.89 MB 产物
+node scripts/build.mjs                    # 2.13.0～2.17.1 未跑：dist 仍是 2.12.0 的 71 文件/26.89 MB 产物
 $env:SMOKE_LIVE='1'; npm test             # 本轮未跑；需 NUAA_GATEWAY_KEY 在启动环境
 ```
 
@@ -150,21 +159,24 @@ $env:SMOKE_LIVE='1'; npm test             # 本轮未跑；需 NUAA_GATEWAY_KEY 
 8. **2.16.0～2.16.3 网关拉取/设置锁/名称更新/持久化**：用 127.0.0.1 假 `/v1/models`、临时目录锁文件、fixtures 与 hooks 桩渲染验证；已用本机已存 Key 对真实 `GET /v1/models` 做只读拉取（200，19 个模型，嵌套 `model_info` 解析成功；未打印 Key；本次无新增模型）。没有在真实 DSH profile 验证默认锁文件路径重启持久化或 settings 名称回填、没有在真实浏览器点过拉取/锁按钮、没有在真实 DSH 验证新模型写入后模型选单/目录刷新。目录快照仅当前运行期；重启后已保存的新模型仍在 DSH settings，但需再点「拉取模型」重新发现并自动勾选。
 9. 旧有未验证项仍在：`SMOKE_LIVE=1` 整包未跑、旧 DSH 0.2.x、真实 Windows EasyConnect 成功/手动取消、真实 DNS 故障等。
 10. **2.17.0 高峰时段编辑页**：用临时目录/假观测/fixtures 与 hooks 桩渲染验证规则校验、路由、持久化、旧规则跳过与 UI 触发；**没有在真实浏览器/Dsh Desktop 验证钟表弹层视觉、键盘/焦点、IME、窄屏与多标签页**，也没有在真实 profile 验证 `priceScheduleStorePath` 重启持久化或真实扣费下按自定义时段推断。hooks 桩不是 DOM 测试。
+11. **2.17.1 maxTokens 硬顶与自动修复**：用真实会话报错、直连网关小请求、离线 fixtures/hooks 验证；**没有在真实 DSH 重启后确认 `plugin.apply` 的 `settings.mutate` 写入 profile 并触发 `llm-pi-ai` 重载**，也没有在真实浏览器手测新的设置提示。`maxTokens=393216` 只在 `deepseek-flash` 的部分路由上被验证可接受；其它模型的全部路由硬顶仍未逐一验证。
 
 ## 5. 建议下一轮接手
 
-0. 在真实浏览器/真实 DSH 验证 2.17.0 高峰时段编辑页：打开「模型计价」→ 点击时段入口 → 检查周一至周日、每天多个起止时段、24 小时钟面弹层、倍率/复制/行内校验与窄屏；保存后确认入口显示自定义、`GET /api/nuaa-gateway/usage` 的旧规则观测不参与推断且 `skippedStaleSchedules` 提示正确；恢复默认提交 `schedule:null` 后旧基准观测重新可用；检查 profile 下 `nuaa-gateway-price-schedules.json` 重启载入与 `priceScheduleStorePath:false` 仅内存。记录截图与结果到 WORKLOG。
+0. **最高优先：在真实 DSH 重启后验证 2.17.1 自动修复**：重启前先记录 profile 现状（当前 `deepseek-flash.maxTokens` 为 1023999）；重启/重载插件后检查 `providers.nuaa.models[].maxTokens` 是否被 `settings.mutate` 钳制为 393216，以及从此不再报 `Range of max_completion_tokens should be [1, 393216]`；再确认 `llm/stream` 兜底在修复尚未完成时也能发送 ≤393216。若真实 `settings` 服务在 `apply` 时未就绪导致未修复，记录并在下一次打开模型设置/下次请求前补充修复时机。
 
-1. 在真实浏览器/真实 DSH 验证 2.16.3：重启后打开右键状态灯 → 模型选择页，确认已保存到 DSH settings 的名称立即显示；点一次「拉取模型」后确认 profile 目录出现 `nuaa-gateway-model-locks.json` 且含 `names`；再重启一次确认全部拉取名称仍显示、锁/名称不回落硬编码；并验证 `modelLockStorePath: false` 仅内存。记录截图与结果到 WORKLOG。
+1. 在真实浏览器/真实 DSH 验证 2.17.0 高峰时段编辑页：打开「模型计价」→ 点击时段入口 → 检查周一至周日、每天多个起止时段、24 小时钟面弹层、倍率/复制/行内校验与窄屏；保存后确认入口显示自定义、`GET /api/nuaa-gateway/usage` 的旧规则观测不参与推断且 `skippedStaleSchedules` 提示正确；恢复默认提交 `schedule:null` 后旧基准观测重新可用；检查 profile 下 `nuaa-gateway-price-schedules.json` 重启载入与 `priceScheduleStorePath:false` 仅内存。记录截图与结果到 WORKLOG。
 
-2. 在真实浏览器验证 2.15.0 的可编辑价格表：从推断表记录时段价格、编辑/新增/删除行、保存、重新打开仍在（含配置 `priceStorePath` 后的重启持久化），并检查 `GET/POST /prices` 的非法请求 400 与文件内容不含 Key。
+2. 在真实浏览器/真实 DSH 验证 2.16.3：重启后打开右键状态灯 → 模型选择页，确认已保存到 DSH settings 的名称立即显示；点一次「拉取模型」后确认 profile 目录出现 `nuaa-gateway-model-locks.json` 且含 `names`；再重启一次确认全部拉取名称仍显示、锁/名称不回落硬编码；并验证 `modelLockStorePath: false` 仅内存。记录截图与结果到 WORKLOG。
 
-3. 在真实 DSH 中重载/重启解析后的 2.16.0 bundle，右键状态灯：切三页、看新用量图/时段表/刷新、改一个模型上下文、改 provider 默认档位、保存、重新打开确认持久化，再检查 DSH 模型选单/目录是否更新；记录截图与结果到 WORKLOG。**注意 profile 的链接已在本机上一轮指回当前目录，但不要假设其它机器如此。**
-4. 在真实 profile 上测 STALE（两个标签页先后保存 409 重载）、只读、读取失败、保存失败等 UI。
-5. 若要验证 2.14.0 推断价：在真实网关/真实 `/v1/me` 下制造不同缓存命中比例、不同高峰/平时时段的小请求，对照推断 `prices` 与 `/v1/models` base×schedule，再把真实结果补到 WORKLOG；不要把合成/假服务结果当实扣验证。
-6. 若要继续计价：先实测 discounts 当前倍率/高峰/cache/失败计费，再决定是否把动态倍率加入快照；不要把当前静态快照说成实扣。
-7. 若 DSH 后续支持 per-model reasoning default，先读它新版 source/README 再扩展；当前不要伪造字段。
-8. 有 Key 环境运行 `$env:SMOKE_LIVE='1'; npm test`；更新文档时遵循 AGENTS.md 的 invariants 与“未验证不写成已验证”。
+3. 在真实浏览器验证 2.15.0 的可编辑价格表：从推断表记录时段价格、编辑/新增/删除行、保存、重新打开仍在（含配置 `priceStorePath` 后的重启持久化），并检查 `GET/POST /prices` 的非法请求 400 与文件内容不含 Key。
+
+4. 在真实 DSH 中重载/重启解析后的 2.16.0 bundle，右键状态灯：切三页、看新用量图/时段表/刷新、改一个模型上下文、改 provider 默认档位、保存、重新打开确认持久化，再检查 DSH 模型选单/目录是否更新；记录截图与结果到 WORKLOG。**注意 profile 的链接已在本机上一轮指回当前目录，但不要假设其它机器如此。**
+5. 在真实 profile 上测 STALE（两个标签页先后保存 409 重载）、只读、读取失败、保存失败等 UI。
+6. 若要验证 2.14.0 推断价：在真实网关/真实 `/v1/me` 下制造不同缓存命中比例、不同高峰/平时时段的小请求，对照推断 `prices` 与 `/v1/models` base×schedule，再把真实结果补到 WORKLOG；不要把合成/假服务结果当实扣验证。
+7. 若要继续计价：先实测 discounts 当前倍率/高峰/cache/失败计费，再决定是否把动态倍率加入快照；不要把当前静态快照说成实扣。
+8. 若 DSH 后续支持 per-model reasoning default，先读它新版 source/README 再扩展；当前不要伪造字段。
+9. 有 Key 环境运行 `$env:SMOKE_LIVE='1'; npm test`；更新文档时遵循 AGENTS.md 的 invariants 与“未验证不写成已验证”。
 
 ## 6. 关键「不要做」
 

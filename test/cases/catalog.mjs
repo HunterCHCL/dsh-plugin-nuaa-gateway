@@ -255,6 +255,8 @@ export async function run({ check, equal, assert, deepEqual }) {
       equal(flash.gateway.maxTokens, 384000);
       equal(flash.limits.contextWindowMax, 1000000);
       equal(flash.limits.maxTokensMax, 384000);
+      equal(merged.find((model) => model.id === 'deepseek-flash').limits.maxTokensMax, 393216,
+        '标称 max_tokens 超过网关硬顶时应收紧 limits');
       equal(flash.gatewayMissing, false);
       const fresh = merged.find((model) => model.id === 'gateway-new');
       equal(fresh.name, 'Gateway New');
@@ -623,7 +625,7 @@ export async function run({ check, equal, assert, deepEqual }) {
     equal(applied.draft['deepseek-v4.1-flash'].contextWindow, '333333', '锁定模型不应被覆盖');
     equal(applied.draft['deepseek-v4.1-flash'].maxTokens, '22222');
     equal(applied.draft['deepseek-flash'].contextWindow, '1024000');
-    equal(applied.draft['deepseek-flash'].maxTokens, '1023999', 'max>=context 应钳制为 context-1');
+    equal(applied.draft['deepseek-flash'].maxTokens, '393216', 'max>=context 或超过网关硬顶应钳制');
     equal(applied.draft['glm-5.3'].contextWindow, '1000000');
     equal(applied.draft['glm-5.3'].maxTokens, '128000');
     equal(applied.draft['gateway-new'].contextWindow, '200000');

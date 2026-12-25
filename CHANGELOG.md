@@ -2,6 +2,20 @@
 
 本插件是「南航网关」的 DSH bundle：19 个 NUAA 模型 + 思考档位 + 询问式回退 + 模型可见性选择器 + 五个诊断/校园工具 + 输入框状态灯。
 
+## 2.17.1 (2026-12-25)
+
+### 修复
+
+- **max_completion_tokens 偶尔报 400 `Range of max_completion_tokens should be [1, 393216]`**：会话日志与 profile 显示失败请求的 `nuaa/deepseek-flash` 配置为 `maxTokens: 1023999`（由「拉取模型设置」填入目录标称 1024000 后钳制为上下文 - 1），DSH 把它作为默认 `max_completion_tokens` 发送；网关部分工具/回退路由只接受 `[1, 393216]`。直连网关探测中同一模型 `max_completion_tokens=1023999` 有时 200（路由不同），所以表现为「有时报错」。
+- **硬顶与启动自动修复**：`src/host/constants.js` 新增 `GATEWAY_MAX_COMPLETION_TOKENS = 393216`；`NUAA_MODEL_LIMITS`、`gateway-catalog.js` 的网关模型 `limits.maxTokensMax`、后端 `validateModelSettings` 与 Client `applyFetchedSettings` 都把 `maxTokens` 限制在标称值、`GATEWAY_MAX_COMPLETION_TOKENS` 与 `contextWindow - 1` 的较小值。插件启动时调用 `repairNuaaModelMaxTokens`，通过 `settings.mutate`（带 revision）把 profile 中已保存的超限 `maxTokens` 自动钳制，保留名称/兼容字段/自定义模型；只读或冲突时不写入。`llm/stream` 监听器前置（`{prepend:true}`）并增加 `__nuaaClamped` 运行时兜底：仍未修复的超限请求会用 `maxTokens` 副本递归进入一次 waterfall，不修改 DSH 冻结的原始请求。
+- **Client 提示同步**：模型设置校验错误改为「不能超过上限」；「拉取模型设置」会同时按上下文与网关硬顶钳制，并在提示中说明 `max_completion_tokens` 部分路由上限 393216。`client.js` 重新生成（237,201 bytes）。
+
+### 测试与边界
+
+- 新增/更新回归：`models.mjs` 增加硬顶 limits 与拒绝保存 393217、启动修复 1023999/上下文钳制/只读跳过/幂等、`plugin.apply` 自动修复与 `prepend` 监听、`llm/stream` 超限副本递归钳制与未超限直通；`catalog.mjs`/`client.mjs` 更新拉取设置的 393216 钳制；`npm test` → **147 passed / 0 failed**（离线）。
+- 真实网关探测（2026-12-25，只读/极小 chat，未打印 Key）：`deepseek-v4.1-flash` 报告 `max_completion_tokens` 最多 272144；`minimax-m4` 报告最多 262144；`deepseek-flash` 在 `max_completion_tokens=1023999` 的探测中有 200 也有用户会话中的 393216 上限报错，证实网关路由间行为不一致。未逐一验证所有 19 个模型的最低硬顶。
+- 未验证：真实 DSH 重启后 `plugin.apply` 的自动 `settings.mutate` 是否在 settings 服务就绪时写入 profile 并立即触发 `llm-pi-ai` 重载；真实浏览器下的设置提示与保存；本轮未跑 `SMOKE_LIVE=1` 整包，未重新构建 `../dist`。
+
 ## 2.17.0 (2026-12-17)
 
 ### 新功能
