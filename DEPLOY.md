@@ -1,11 +1,11 @@
 # NUAA 网关插件 · 部署文档
 
-- 插件名：`@local/dsh-nuaa-gateway`，版本 **2.17.1**
+- 插件名：`@local/dsh-nuaa-gateway`，版本 **2.17.2**
 - 目标 DSH：`^0.3.0-rc.2`（`package.json` 的 `engines.dsh`；本机 0.3.0-rc.2 验证）
 - 形态：DSH bundle = 补丁 + Host 插件（`src/host/*`）+ Client 插件（源码 `src/client/*`，`client.js` 为生成物）
 - 作用：19 个 NUAA 模型 + 思考档位 + 模型可见性选择器、零输出失败的原路重试 + 询问式回退、5 个诊断/校园工具、输入框校园状态/额度灯
 
-> 本文已按 2.17.1 更新。旧文档里的 `Authorization: !!js` 头、`maxTokens: 262144`、`1,000,000` 有效上下文、“四个工具”、或“nuaa 只有 deepseek-v4.1-flash、没有思考档位/选择器”的描述都已过期，请勿沿用。
+> 本文已按 2.17.2 更新。旧文档里的 `Authorization: !!js` 头、`maxTokens: 262144`、`1,000,000` 有效上下文、“四个工具”、或“nuaa 只有 deepseek-v4.1-flash、没有思考档位/选择器”的描述都已过期，请勿沿用。
 
 ## 1. 插件能力
 

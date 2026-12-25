@@ -2,6 +2,19 @@
 
 本插件是「南航网关」的 DSH bundle：19 个 NUAA 模型 + 思考档位 + 询问式回退 + 模型可见性选择器 + 五个诊断/校园工具 + 输入框状态灯。
 
+## 2.17.2 (2026-12-26)
+
+### 修复
+
+- **DSH 桌面端启动后挂在后台、无窗口**：2.17.1 在 `plugin.apply()`（`async`）末尾 `await repairNuaaModelMaxTokens(ctx)`。当 profile 中 `providers.nuaa.models` 存在超限 `maxTokens`（如 `deepseek-flash` 的 `1023999`）时，修复会调用 `settings.mutate`；DSH 启动期间 `configEditor.edit` 走 `hmr.runExclusive`，而 HMR 配置刷新操作本身在等待 `loader.await()`（等待各插件 `apply` 返回），形成死锁，宿主永不发送 `ready`，Electron 主窗口一直隐藏。修复：`apply` 恢复同步；新增 `scheduleNuaaModelMaxTokenRepair(ctx, { delayMs })`，在 `STARTUP_REPAIR_DELAY_MS = 1000` 后定时执行修复（`unref`，经 `ctx.effect` 注册可取消清理），保留原有钳制、保留字段、revision、只读跳过语义与 `llm/stream` 运行时兜底。
+- **防复发文档/守卫**：`AGENTS.md` 新增「启动期禁止配置写入（HMR 死锁）」条款；`docs/ARCHITECTURE.md` 记录死锁链路与约束；`src/host/models.js` 的 `repairNuaaModelMaxTokens` 注释写明禁止在 `apply` 内等待；`test/cases/models.mjs` 新增 `apply` 同步 + 延迟修复、定时器取消、源码静态守卫回归测试；`npm test` → **149 passed / 0 failed**。
+
+### 测试与边界
+
+- 离线测试（新增 2 条，修改 1 条）：`apply` 不是 async 且返回 `undefined`、apply 期间 `settings.mutate` 调用数为 0、延迟到期后修复一次并把 `1023999` 钳为 `393216`；取消定时器后不写入；静态检查 `plugin.js` 不含 `async function apply`、`await repairNuaaModelMaxTokens`、`settings.mutate(`。
+- 端到端（2026-12-26，本机 DSH 0.3.0-rc.4 宿主 + profile 副本，未触碰用户真实配置）：宿主约 2 秒内发送 `ready`；延迟修复约 1 秒后把副本 `cordis.patch.yml` 的 `deepseek-flash.maxTokens` 从 `1023999` 钳制为 `393216`，宿主保持正常。
+- 未验证：真实 Electron 窗口与真实用户 profile（未在真实 profile 上触发修复，需用户下次启动 DSH 时由延迟修复写入）；`SMOKE_LIVE=1` 整包；`../dist` 未重建（仍是 2.12.0 产物）。
+
 ## 2.17.1 (2026-12-25)
 
 ### 修复

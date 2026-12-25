@@ -1,22 +1,31 @@
 # HANDOFF — 当前状态与交接
 
-> 最后更新：2026-12-25。本文件只讲当前可接力的状态；历史见 [WORKLOG.md](./WORKLOG.md)，协作约束见 [AGENTS.md](../AGENTS.md)。
+> 最后更新：2026-12-26。本文件只讲当前可接力的状态；历史见 [WORKLOG.md](./WORKLOG.md)，协作约束见 [AGENTS.md](../AGENTS.md)。
 
 ## 1. 快照
 
 | 项 | 值 |
 |---|---|
-| 插件版本 | `2.17.1`（`package.json`） |
-| 目标 DSH | `^0.3.0-rc.2`（本机 0.3.0-rc.2） |
-| 本轮完成 | 2.17.1：修复 `Range of max_completion_tokens should be [1, 393216]`。`GATEWAY_MAX_COMPLETION_TOKENS=393216` 收紧 `NUAA_MODEL_LIMITS`、网关目录 limits、后端/Client 校验与「拉取模型设置」；插件启动时 `repairNuaaModelMaxTokens` 用 `settings.mutate` 自动钳制 profile 中超限的 `maxTokens`；`llm/stream` 以前置监听器 + `__nuaaClamped` 标记做运行时兜底。保留 2.17.0 时段编辑页与 2.16.x 拉取/设置锁 |
-| 离线测试 | **147 passed / 0 failed**（`npm test`；默认不访问外网，仅 127.0.0.1 假服务与临时目录） |
-| Client bundle | 已由 `src/client/*.cjs` 生成（237,201 bytes）；`test/cases/client.mjs` 校验字节一致，hooks 桩渲染覆盖加载/切页/价格表/设置/拉取/锁/钳制与高峰时段编辑页 |
+| 插件版本 | `2.17.2`（`package.json`） |
+| 目标 DSH | `^0.3.0-rc.2`（本机 0.3.0-rc.4） |
+| 本轮完成 | 2.17.2：修复 DSH 桌面端启动后挂在后台无窗口——2.17.1 在 `plugin.apply` 内 `await repairNuaaModelMaxTokens`（超限时 `settings.mutate`）与 DSH 启动期 HMR `runExclusive`/`loader.await()` 死锁。`apply` 恢复同步，新增 `scheduleNuaaModelMaxTokenRepair` 延迟 1s（可被 `ctx.effect` 取消）执行修复；保留 `llm/stream` 运行时兜底与 2.17.1 硬顶/校验；AGENTS 不变量 20 与 ARCHITECTURE 记录启动期禁写设置 |
+| 离线测试 | **149 passed / 0 failed**（`npm test`；默认不访问外网，仅 127.0.0.1 假服务与临时目录） |
+| Client bundle | 已由 `src/client/*.cjs` 生成（237,201 bytes，2.17.2 未改 client）；`test/cases/client.mjs` 校验字节一致，hooks 桩渲染覆盖加载/切页/价格表/设置/拉取/锁/钳制与高峰时段编辑页 |
 | 真实价格 | 2026-12-14 再次对照实时 `GET /v1/models`（200，19 模型）：本地快照的 19 项 base tiers 与 schedule 全一致。**2.14.0 的推断价没有用真实 Key 在真实扣费下验证**；2.15.0 价格表与 2.16.0 新模型都不改变基准价快照 |
-| 真实 DSH settings | **未在运行中的 DSH 上点过保存**：用同形状 fake `SettingsForms` 单测 + 读取 DSH 0.3.0-rc.2 源码；2.16.0 新模型写入与 2.17.1 启动自动修复同样只经 `settings.mutate`，未在真实 profile 手测 |
+| 真实 DSH settings | **未在运行中的 DSH 设置页点过保存**：用同形状 fake `SettingsForms` 单测 + 读取 DSH 源码；2.17.2 用真实 DSH 0.3.0-rc.4 宿主 + profile 副本验证了延迟修复会把 `1023999` 写成 `393216`（约 1s 后），但未在真实 Electron 窗口/真实用户 profile 上点测 |
 | 浏览器 UI | **未做真实浏览器视觉/焦点/IME/多标签页手测**；hooks 桩渲染测试覆盖新高峰时段编辑页/钟表弹层触发逻辑，但不等于真实浏览器 |
-| 构建产物 | **dist 仍是 2.12.0 的产物**（`../dist/dsh-plugin-nuaa-gateway` 71 个文件、约 26.89 MB；zip 约 26.24 MB）。**2.13.0～2.17.1 都没有重新构建/打包**：`../dist` 在会话 workspace 之外，需要另行批准后运行 `node scripts/build.mjs`；本轮 `npm run build:client` 成功写出 `client.js`（237,201 bytes），字节一致测试通过 |
+| 构建产物 | **dist 仍是 2.12.0 的产物**（`../dist/dsh-plugin-nuaa-gateway` 71 个文件、约 26.89 MB；zip 约 26.24 MB）。**2.13.0～2.17.2 都没有重新构建/打包**：`../dist` 在会话 workspace 之外，需要另行批准后运行 `node scripts/build.mjs`；本轮未改 client（`client.js` 仍 237,201 bytes），字节一致测试通过 |
 
-## 2. 2.16.0～2.17.1 网关拉取模型、设置锁、计价时段规则与 maxTokens 硬顶（可直接接力）
+## 2. 2.16.0～2.17.2 网关拉取模型、设置锁、计价时段规则与 maxTokens 硬顶（可直接接力）
+
+### 2.17.2 修复启动期设置写入导致 DSH 无窗口（2026-12-26）
+
+- **用户反馈**：DSH 桌面端启动后进程挂在后台、无法打开窗口。
+- **根因/证据**：2.17.1 把 `plugin.apply` 改为 `async` 并在末尾 `await repairNuaaModelMaxTokens(ctx)`；profile 的 `providers.nuaa.models` 存在超限 `maxTokens`（`deepseek-flash=1023999`）时调用 `settings.mutate`。真实 dsh-desktop-host 复现宿主停在 `runProfile` 阶段不发送 `ready`；DSH 源码显示 `settings.mutate → configEditor.edit → hmr.runExclusive`，而启动期 HMR 配置刷新在等 `loader.await()`（等 `apply` 返回），互等死锁。profile 副本二分证明仅 `@local/dsh-nuaa-gateway` 触发；把 `1023999` 钳为 `393216` 或移除该 bundle 即恢复 `ready`。
+- **修复**：`plugin.js` 的 `apply` 恢复同步；`models.js` 新增 `STARTUP_REPAIR_DELAY_MS=1000` 与 `scheduleNuaaModelMaxTokenRepair(ctx, {delayMs})`（`setTimeout` + `unref`，返回 disposer；`apply` 通过 `ctx.effect` 注册，卸载时取消）；到期调用原有 `repairNuaaModelMaxTokens`（保留字段/revision/只读跳过语义不变）；`testing.js` 导出新函数/常量；`repairNuaaModelMaxTokens` 注释写明禁止在 `apply` 内等待。
+- **防复发**：`AGENTS.md` 新增不变量 20「启动期禁止配置写入（HMR 死锁）」与常见坑条目；`docs/ARCHITECTURE.md` §11/§12 记录死锁链路与约束；`test/cases/models.mjs` 覆盖 `apply` 非 async/零写入、延迟修复、定时器取消与源码静态守卫。
+- **验证**：`npm test` → **149 passed / 0 failed**；真实 DSH 0.3.0-rc.4 宿主 + profile 副本：约 2s 内 `ready`，约 1s 后副本 `cordis.patch.yml` 的 `deepseek-flash.maxTokens` 从 `1023999` 变为 `393216`。
+- **未验证**：真实 Electron 窗口点击；真实用户 profile（下次启动 DSH 时会触发延迟修复写入）；`SMOKE_LIVE=1`；`../dist` 未重建。
 
 ### 2.17.1 max_completion_tokens 硬顶与超限自动修复（2026-12-25）
 
@@ -134,10 +143,10 @@
 
 ```powershell
 npm run build:client                     # 生成 client.js（2.17.1 本轮成功写出 237,201 bytes）
-npm test                                  # 147 passed / 0 failed，exit 0（默认离线）
+npm test                                  # 149 passed / 0 failed，exit 0（默认离线）
 node --check client.js
 node scripts/build.mjs --dry-run
-node scripts/build.mjs                    # 2.13.0～2.17.1 未跑：dist 仍是 2.12.0 的 71 文件/26.89 MB 产物
+node scripts/build.mjs                    # 2.13.0～2.17.2 未跑：dist 仍是 2.12.0 的 71 文件/26.89 MB 产物
 $env:SMOKE_LIVE='1'; npm test             # 本轮未跑；需 NUAA_GATEWAY_KEY 在启动环境
 ```
 
@@ -159,11 +168,11 @@ $env:SMOKE_LIVE='1'; npm test             # 本轮未跑；需 NUAA_GATEWAY_KEY 
 8. **2.16.0～2.16.3 网关拉取/设置锁/名称更新/持久化**：用 127.0.0.1 假 `/v1/models`、临时目录锁文件、fixtures 与 hooks 桩渲染验证；已用本机已存 Key 对真实 `GET /v1/models` 做只读拉取（200，19 个模型，嵌套 `model_info` 解析成功；未打印 Key；本次无新增模型）。没有在真实 DSH profile 验证默认锁文件路径重启持久化或 settings 名称回填、没有在真实浏览器点过拉取/锁按钮、没有在真实 DSH 验证新模型写入后模型选单/目录刷新。目录快照仅当前运行期；重启后已保存的新模型仍在 DSH settings，但需再点「拉取模型」重新发现并自动勾选。
 9. 旧有未验证项仍在：`SMOKE_LIVE=1` 整包未跑、旧 DSH 0.2.x、真实 Windows EasyConnect 成功/手动取消、真实 DNS 故障等。
 10. **2.17.0 高峰时段编辑页**：用临时目录/假观测/fixtures 与 hooks 桩渲染验证规则校验、路由、持久化、旧规则跳过与 UI 触发；**没有在真实浏览器/Dsh Desktop 验证钟表弹层视觉、键盘/焦点、IME、窄屏与多标签页**，也没有在真实 profile 验证 `priceScheduleStorePath` 重启持久化或真实扣费下按自定义时段推断。hooks 桩不是 DOM 测试。
-11. **2.17.1 maxTokens 硬顶与自动修复**：用真实会话报错、直连网关小请求、离线 fixtures/hooks 验证；**没有在真实 DSH 重启后确认 `plugin.apply` 的 `settings.mutate` 写入 profile 并触发 `llm-pi-ai` 重载**，也没有在真实浏览器手测新的设置提示。`maxTokens=393216` 只在 `deepseek-flash` 的部分路由上被验证可接受；其它模型的全部路由硬顶仍未逐一验证。
+11. **2.17.1/2.17.2 maxTokens 硬顶与启动修复**：硬顶用真实会话报错、直连网关小请求、离线 fixtures/hooks 验证；2.17.2 用真实 DSH 0.3.0-rc.4 宿主 + profile 副本验证延迟修复（约 2s ready、约 1s 后 `1023999 → 393216`），**没有在真实 Electron 窗口或真实用户 profile 上验证**，也没有在真实浏览器手测设置提示。`maxTokens=393216` 只在 `deepseek-flash` 的部分路由上被验证可接受；其它模型的全部路由硬顶仍未逐一验证。
 
 ## 5. 建议下一轮接手
 
-0. **最高优先：在真实 DSH 重启后验证 2.17.1 自动修复**：重启前先记录 profile 现状（当前 `deepseek-flash.maxTokens` 为 1023999）；重启/重载插件后检查 `providers.nuaa.models[].maxTokens` 是否被 `settings.mutate` 钳制为 393216，以及从此不再报 `Range of max_completion_tokens should be [1, 393216]`；再确认 `llm/stream` 兜底在修复尚未完成时也能发送 ≤393216。若真实 `settings` 服务在 `apply` 时未就绪导致未修复，记录并在下一次打开模型设置/下次请求前补充修复时机。
+0. **最高优先：在真实 DSH 重启后验证 2.17.2 延迟修复**：重启前记录 profile 现状（当前 `deepseek-flash.maxTokens` 为 1023999）；启动后确认窗口正常打开（不再后台挂起），约 1s 后检查 profile/`providers.nuaa.models[].maxTokens` 是否被延迟修复钳制为 393216 且不再报 `Range of max_completion_tokens should be [1, 393216]`；同时确认 `llm/stream` 兜底在修复完成前也能发送 ≤393216。若启动期仍有其它配置写入，按 `AGENTS.md` 不变量 20 改成 `apply` 返回后延迟执行。
 
 1. 在真实浏览器/真实 DSH 验证 2.17.0 高峰时段编辑页：打开「模型计价」→ 点击时段入口 → 检查周一至周日、每天多个起止时段、24 小时钟面弹层、倍率/复制/行内校验与窄屏；保存后确认入口显示自定义、`GET /api/nuaa-gateway/usage` 的旧规则观测不参与推断且 `skippedStaleSchedules` 提示正确；恢复默认提交 `schedule:null` 后旧基准观测重新可用；检查 profile 下 `nuaa-gateway-price-schedules.json` 重启载入与 `priceScheduleStorePath:false` 仅内存。记录截图与结果到 WORKLOG。
 
@@ -180,6 +189,7 @@ $env:SMOKE_LIVE='1'; npm test             # 本轮未跑；需 NUAA_GATEWAY_KEY 
 
 ## 6. 关键「不要做」
 
+- **不要在 `plugin.apply()` 内等待 settings 写入**：`settings.mutate → configEditor.edit → hmr.runExclusive` 会与启动期 HMR 配置刷新的 `loader.await()`（等 `apply` 返回）死锁，宿主永不 `ready`、桌面端无窗口；启动修复必须走 `scheduleNuaaModelMaxTokenRepair` 延迟执行（AGENTS 不变量 20）。
 - 不要手改 `client.js`；改 `src/client/*.cjs` 后 `npm run build:client`，测试会验字节一致。
 - 不要把默认补丁的 4 个 1.02M 例外/默认模型 272144 / maxTokens 131072 改掉；运行时「模型设置」覆盖是 profile settings，不应改回补丁。
 - 不要伪造 per-model default reasoning、不要加 `none/ultra` 键、不要 monkeypatch DSH 的 `ctx.llm`/`modelController`；不要用空选择、丢自定义字段/custom model 或整份替换 providers。

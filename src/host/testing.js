@@ -26,7 +26,8 @@ import { abortableDelay, isAborted, raceTimeout } from './abort.js';
 import {
   NUAA_DEFAULT_REASONING, NUAA_LARGE_CONTEXT_MODEL_IDS, NUAA_MODEL_IDS, NUAA_MODEL_LIMITS, NUAA_MODELS,
   NUAA_REASONING_EFFORTS, clampNuaaRequestMaxTokens, nuaaModelConfig, publicNuaaModels, readNuaaModelState,
-  repairNuaaModelMaxTokens, saveNuaaModelSelection, saveNuaaModelState,
+  repairNuaaModelMaxTokens, saveNuaaModelSelection, saveNuaaModelState, scheduleNuaaModelMaxTokenRepair,
+  STARTUP_REPAIR_DELAY_MS,
 } from './models.js';
 import {
   createGatewayCatalog, fetchGatewayModels, gatewayModelsUrl, parseGatewayModels,
@@ -125,6 +126,8 @@ export const __testing = {
   readNuaaModelState,
   clampNuaaRequestMaxTokens,
   repairNuaaModelMaxTokens,
+  scheduleNuaaModelMaxTokenRepair,
+  STARTUP_REPAIR_DELAY_MS,
   saveNuaaModelSelection,
   saveNuaaModelState,
   createGatewayCatalog,

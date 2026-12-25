@@ -5,7 +5,7 @@ import { createGatewayCatalog } from './gateway-catalog.js';
 import {
   createFileModelLockStore, createModelLockBook, defaultModelLockStorePath,
 } from './model-locks.js';
-import { clampNuaaRequestMaxTokens, repairNuaaModelMaxTokens } from './models.js';
+import { clampNuaaRequestMaxTokens, scheduleNuaaModelMaxTokenRepair } from './models.js';
 import { registerRoutes } from './routes.js';
 import { registerTools } from './tools/index.js';
 import { createPriceBook, createFilePriceStore } from './price-book.js';
@@ -18,8 +18,10 @@ import { createFileUsageStore, createUsageMeter, monitorUsageStream } from './us
 /** Host services this plugin registers into. */
 export const inject = ['llm', 'tools'];
 
-/** Apply the NUAA gateway plugin to a DSH host context. */
-export async function apply(ctx, config) {
+/** Apply the NUAA gateway plugin to a DSH host context.
+ * Kept synchronous: awaiting a settings write here deadlocks the host startup
+ * HMR/config lock (see scheduleNuaaModelMaxTokenRepair). */
+export function apply(ctx, config) {
   const rowConfig = config !== null && config !== undefined && typeof config === 'object' ? config : {};
   const storePath = typeof rowConfig.usageStorePath === 'string' ? rowConfig.usageStorePath.trim() : '';
   const priceStorePath = typeof rowConfig.priceStorePath === 'string' ? rowConfig.priceStorePath.trim() : '';
@@ -76,5 +78,7 @@ export async function apply(ctx, config) {
   }, { prepend: true });
   registerRoutes(ctx, rowConfig, meter, priceBook, gatewayCatalog, lockBook, scheduleBook);
   registerTools(ctx, rowConfig);
-  await repairNuaaModelMaxTokens(ctx).catch(() => undefined);
+  // Deferred past apply: settings.mutate must not run inside startup (HMR deadlock).
+  if (typeof ctx.effect === 'function') ctx.effect(() => scheduleNuaaModelMaxTokenRepair(ctx));
+  else scheduleNuaaModelMaxTokenRepair(ctx);
 }

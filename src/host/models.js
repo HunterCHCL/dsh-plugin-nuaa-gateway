@@ -165,6 +165,12 @@ export function clampNuaaRequestMaxTokens(options) {
  * Repair maxTokens values already saved in DSH settings. Profiles written by
  * older builds may contain a nominal 1024000 (or 1023999) cap that the gateway
  * rejects; startup clamps them without touching any other field.
+ *
+ * Never await this inside `plugin.apply`: `settings.mutate` goes through
+ * `configEditor.edit` → `hmr.runExclusive`, and during startup the HMR
+ * configuration refresh is itself waiting on `loader.await()` (which waits for
+ * `apply` to return), so awaiting the write inside `apply` deadlocks boot.
+ * Use {@link scheduleNuaaModelMaxTokenRepair} instead.
  */
 export async function repairNuaaModelMaxTokens(ctx) {
   const found = readDescriptor(ctx);
@@ -197,6 +203,30 @@ export async function repairNuaaModelMaxTokens(ctx) {
     };
   }
   return { ok: true, changed };
+}
+
+/** Delay before the startup repair write runs; applied after `apply` returns. */
+export const STARTUP_REPAIR_DELAY_MS = 1000;
+
+/**
+ * Schedule the persisted maxTokens repair after plugin startup.
+ *
+ * The timer defers the `settings.mutate` write out of `apply` so the host can
+ * finish its startup HMR/config operation and reach ready state first; the
+ * returned disposer cancels the pending timer (`ctx.effect`).
+ * @param ctx - Plugin context (settings/llm services are read when the timer fires).
+ * @param options - Optional `delayMs` override for tests.
+ * @returns Disposer cancelling the pending timer.
+ */
+export function scheduleNuaaModelMaxTokenRepair(ctx, options = {}) {
+  const delayMs = Number.isFinite(options.delayMs) ? options.delayMs : STARTUP_REPAIR_DELAY_MS;
+  const timer = setTimeout(() => {
+    void repairNuaaModelMaxTokens(ctx).catch(() => undefined);
+  }, delayMs);
+  if (timer !== null && typeof timer === 'object' && typeof timer.unref === 'function') timer.unref();
+  return () => {
+    clearTimeout(timer);
+  };
 }
 
 function settingsOf(ctx) {

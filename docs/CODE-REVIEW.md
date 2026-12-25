@@ -311,3 +311,12 @@
 - **实现**：`constants.js` 新增 `GATEWAY_MAX_COMPLETION_TOKENS=393216` 与 `CLAMPED='__nuaaClamped'`；`models.js` 收紧 `NUAA_MODEL_LIMITS`、新增 `clampNuaaRequestMaxTokens` 与启动修复 `repairNuaaModelMaxTokens`（保留其它字段、带 revision、只读/冲突不写）；`gateway-catalog.js` 收紧内置/新增模型 `limits.maxTokensMax`；`plugin.js` 在 `apply` 触发修复、以 `{prepend:true}` 注册 `llm/stream` 并对超限请求用副本递归一次（不修改 DSH 冻结请求）；`model-preferences.cjs` 拉取设置再按 `limitOf(maxTokens)` 钳制，`model-picker.cjs` 更新提示；`client.js` 重新生成（237,201 bytes）。
 - **回归**：`models.mjs` 新增/更新 limits、拒绝 393217、启动修复 1023999/上下文钳制/只读/幂等、`apply` 修复与 `prepend`、运行时副本钳制与未超限直通；`catalog.mjs`/`client.mjs` 更新 393216 期望；`npm test` → **147 passed / 0 failed**。
 - **未验证**：真实 DSH 重启后启动自动 `settings.mutate` 的时机与 `llm-pi-ai` 重载；真实浏览器提示；`SMOKE_LIVE=1`；`../dist` 重建；全部 19 模型各路由的真实 `max_completion_tokens` 硬顶。
+
+## 20. 2.17.2 修复启动期设置写入导致 DSH 无窗口（2026-12-26）
+
+- **用户反馈**：DSH 桌面端启动后进程挂在后台、无法打开界面。
+- **根因/证据**：2.17.1 的 `plugin.apply()` 为 `async` 且末尾 `await repairNuaaModelMaxTokens(ctx)`；当 profile 的 `providers.nuaa.models[].maxTokens` 超限（`deepseek-flash=1023999`）时调用 `settings.mutate`。用真实 dsh-desktop-host 进程复现：停在 `runProfile` 阶段、不发送 `ready`；用 inspector 与 DSH 源码确认 `settings.mutate → configEditor.edit → hmr.runExclusive` 与启动期 HMR 配置刷新中的 `loader.await()`（等待 `apply` 返回）互等形成死锁。profile 副本二分证明仅 `@local/dsh-nuaa-gateway` 触发；钳制 `maxTokens` 或移除该 bundle 即恢复 `ready`。
+- **实现**：`plugin.js` 的 `apply` 恢复同步；`models.js` 新增 `scheduleNuaaModelMaxTokenRepair(ctx, { delayMs })` 与 `STARTUP_REPAIR_DELAY_MS=1000`，经 `ctx.effect` 注册可取消的延迟定时器（`unref`），到期后调用原有 `repairNuaaModelMaxTokens`（保留字段/revision/只读跳过语义不变）；`plugin.js` 改用延迟调度；`testing.js` 导出新函数/常量；注释与文档写明禁止在 `apply` 内等待配置写入。
+- **回归**：`models.mjs` 更新 apply 测试（`apply` 非 async、返回 `undefined`、apply 期间 `mutate` 0 次、延迟后修复一次并钳到 393216、`prepend` 保持），新增定时器取消测试与静态守卫（禁止 `async function apply`、`await repairNuaaModelMaxTokens`、`settings.mutate(`）；`npm test` → **149 passed / 0 failed**。
+- **真实宿主验证**：本机 DSH 0.3.0-rc.4 宿主进程 + profile 副本（未触碰真实用户配置）：约 2s 内 `ready`；延迟约 1s 后副本 `cordis.patch.yml` 的 `deepseek-flash.maxTokens` 由 `1023999` 变为 `393216`，进程保持正常。
+- **未验证**：真实 Electron 窗口点击与真实用户 profile（下次启动 DSH 时由延迟修复写入）；`SMOKE_LIVE=1` 整包；`../dist` 未重建（仍 2.12.0 产物）。

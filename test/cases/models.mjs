@@ -1,4 +1,5 @@
 // NUAA model catalog, settings-backed visibility, Host route, and Client helpers.
+import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import * as plugin from '../../index.js';
 import { createHostFixture } from '../fixtures/host.mjs';
@@ -445,7 +446,7 @@ export async function run({ check, equal, assert, deepEqual }) {
     equal(readOnly.calls.length, 0);
   });
 
-  await check('插件 apply 时触发超限值修复，并把 llm/stream 监听器前置', async () => {
+  await check('插件 apply 同步返回且不在启动期间写 settings，启动后延迟修复超限值', async () => {
     const profile = baseProfile();
     profile.models.find((model) => model.id === 'deepseek-flash').maxTokens = 1023999;
     const fx = makeSettingsFixture({ profile });
@@ -453,9 +454,36 @@ export async function run({ check, equal, assert, deepEqual }) {
       get: fx.ctx.get,
       llm: { stream() { throw new Error('not used'); }, listProviders() { return []; } },
     });
-    await fixture.applied;
+    equal(plugin.apply.constructor.name, 'Function', 'apply 不能是 async（禁止在启动关键路径 await）');
+    equal(fixture.applied, undefined, 'apply 不得返回 Promise 阻塞 loader 等待');
+    equal(fx.calls.length, 0, 'apply 期间不得调用 settings.mutate');
+    assert(t.STARTUP_REPAIR_DELAY_MS > 0, '启动修复应延迟到 apply 返回之后');
+    const deadline = Date.now() + t.STARTUP_REPAIR_DELAY_MS + 3000;
+    while (fx.calls.length === 0 && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    equal(fx.calls.length, 1, '延迟定时器应在启动后触发一次修复');
     equal(fx.models().find((model) => model.id === 'deepseek-flash').maxTokens, 393216);
     deepEqual(fixture.streamHookOptions, { prepend: true });
+  });
+
+  await check('启动修复定时器可取消，取消后不写入 settings', async () => {
+    const profile = baseProfile();
+    profile.models.find((model) => model.id === 'deepseek-flash').maxTokens = 1023999;
+    const fx = makeSettingsFixture({ profile });
+    const cancel = t.scheduleNuaaModelMaxTokenRepair(fx.ctx, { delayMs: 20 });
+    equal(typeof cancel, 'function');
+    cancel();
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    equal(fx.calls.length, 0, '已取消的启动修复不得写入 settings');
+  });
+
+  await check('静态守卫：plugin.apply 同步且不在启动路径直接等待 settings 写入', () => {
+    const source = readFileSync(new URL('../../src/host/plugin.js', import.meta.url), 'utf8');
+    assert(!/export\s+async\s+function\s+apply\b/.test(source), 'apply 不得为 async');
+    assert(!/await\s+repairNuaaModelMaxTokens/.test(source), 'apply 不得等待启动修复写入');
+    assert(!/settings\.mutate\s*\(/.test(source), 'apply 内不得直接写 settings');
+    assert(source.includes('scheduleNuaaModelMaxTokenRepair(ctx)'), 'apply 应经 scheduleNuaaModelMaxTokenRepair 延迟修复');
   });
 
   await check('llm/stream 对未修复的超限 maxTokens 递归钳制并保留原请求对象', async () => {

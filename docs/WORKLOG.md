@@ -464,3 +464,27 @@
 - `npm run build:client` → `client.js` 237,201 bytes；`npm test` → **147 passed / 0 failed**（exit 0，默认离线）；`npm test` 中 `client.js` 与源码字节一致。测试数由 143 增至 147。
 - 真实网关探测（2026-12-25，只读/极小 chat，未打印 Key）：会话日志确认失败配置；直连验证 `deepseek-flash` 的 1023999 请求在部分路由 200、用户会话中报 `[1,393216]`；`deepseek-v4.1-flash` 与 `minimax-m4` 分别给出 272144 / 262144 上限。
 - **未验证**：真实 DSH 重启后 `plugin.apply` 内 `repairNuaaModelMaxTokens` 是否在 settings 服务可用时成功写入 profile 并立即重载 `llm-pi-ai`；真实浏览器设置提示与保存；`SMOKE_LIVE=1` 整包；`../dist` 未重建（仍在 workspace 之外，dist 文件仍是 2.12.0）。当前真实 profile 的 `deepseek-flash.maxTokens` 仍需用户重启 DSH/重载插件触发起始修复，或手动在模型设置保存一次，才会永久变为 393216。
+
+## 2026-12-26 · 修复启动期 settings 写入死锁（v2.17.1 → v2.17.2）
+
+**用户反馈**：DSH 桌面端启动后进程挂在后台、无法打开界面。
+
+**定位**：
+
+- 读取 `~/AppData/Roaming/@deepseek-ai/dsh-desktop/logs/crash-*`：启动阶段 `dsh desktop host stopped`，宿主未发送 `ready`；真实 Electron 进程中 `MainWindowHandle = 0`，宿主存活并监听端口但 `boot` RPC 一直等待。
+- 按主进程参数直接拉起 dsh-desktop-host：停在 `runProfile` 阶段；Node inspector 显示仅剩 2 个本地服务、5 个文件监听与一个保持的 TLS 连接（lcsc-agent），无挂起请求。
+- 用 profile 副本二分 bundle：核心官方插件 1.5s 内 ready；仅加回 `@local/dsh-nuaa-gateway` 即挂起（`dsh-claude-preset`、`dsh-firmware`、lcsc-agent MCP、dsh-pocket 等均排除）。
+- 源码链路：`plugin.apply()` 是 `async` 且末尾 `await repairNuaaModelMaxTokens(ctx)`；profile 的 `deepseek-flash.maxTokens=1023999` 超限触发 `settings.mutate → configEditor.edit → hmr.runExclusive`，而启动期 HMR 配置刷新操作正在等 `loader.await()`（等各插件 `apply` 返回），形成死锁。副本中仅把 1023999 改为 393216 或移除该 bundle 后即可 ready（验证根因，非正式修复）。
+
+**修改（计划与实际一致）**：
+
+- Host：`src/host/plugin.js` 的 `apply` 恢复同步，改用 `scheduleNuaaModelMaxTokenRepair(ctx)` 并经 `ctx.effect` 注册清理；`src/host/models.js` 新增 `STARTUP_REPAIR_DELAY_MS=1000` 与 `scheduleNuaaModelMaxTokenRepair(ctx,{delayMs})`（`setTimeout` + `unref`，返回取消函数），到期调用原有 `repairNuaaModelMaxTokens`（保留字段/revision/只读跳过不变）；`repairNuaaModelMaxTokens` 注释写明禁在 `apply` 内等待；`src/host/testing.js` 导出新函数/常量。
+- 测试：`test/cases/models.mjs` 更新 apply 用例（`apply` 非 async/返回 `undefined`、apply 期间 `mutate` 0 次、延迟后修复一次并钳到 393216、`prepend` 保持），新增定时器取消测试与源码静态守卫（禁止 `async function apply`、`await repairNuaaModelMaxTokens`、`settings.mutate(`）。
+- 防复发文档：`AGENTS.md` 新增不变量 20「启动期禁止配置写入（HMR 死锁）」与常见坑条目；`docs/ARCHITECTURE.md` §11/§12 与验证边界更新；`docs/CODE-REVIEW.md` §20；`docs/HANDOFF.md`；`README.md` / `DEPLOY.md` / `package.json` → 2.17.2。
+
+**验证**：
+
+- `node --check` 通过；`npm test` → **149 passed / 0 failed**（默认离线；新增 2 条）。
+- 真实 DSH 0.3.0-rc.4 宿主 + profile 副本（未触碰真实用户配置）：约 2s 内发出 `ready`；约 1s 后副本 `cordis.patch.yml` 的 `deepseek-flash.maxTokens` 从 `1023999` 变为 `393216`，宿主保持正常。
+
+**未验证**：真实 Electron 窗口点击；真实用户 profile（下次启动 DSH 时由延迟修复写入）；真实浏览器设置提示；`SMOKE_LIVE=1` 整包；`../dist` 未重建（仍为 2.12.0 产物）。
