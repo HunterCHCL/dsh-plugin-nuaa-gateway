@@ -1,20 +1,27 @@
 # HANDOFF — 当前状态与交接
 
-> 最后更新：2026-12-26。本文件只讲当前可接力的状态；历史见 [WORKLOG.md](./WORKLOG.md)，协作约束见 [AGENTS.md](../AGENTS.md)。
+> 最后更新：2026-12-26（2.18.0 PR 分支）。本文件只讲当前可接力的状态；历史见 [WORKLOG.md](./WORKLOG.md)，协作约束见 [AGENTS.md](../AGENTS.md)。
 
 ## 1. 快照
 
 | 项 | 值 |
 |---|---|
-| 插件版本 | `2.17.2`（`package.json`） |
+| 插件版本 | `2.18.0`（`package.json`） |
 | 目标 DSH | `^0.3.0-rc.2`（本机 0.3.0-rc.4） |
-| 本轮完成 | 2.17.2：修复 DSH 桌面端启动后挂在后台无窗口——2.17.1 在 `plugin.apply` 内 `await repairNuaaModelMaxTokens`（超限时 `settings.mutate`）与 DSH 启动期 HMR `runExclusive`/`loader.await()` 死锁。`apply` 恢复同步，新增 `scheduleNuaaModelMaxTokenRepair` 延迟 1s（可被 `ctx.effect` 取消）执行修复；保留 `llm/stream` 运行时兜底与 2.17.1 硬顶/校验；AGENTS 不变量 20 与 ARCHITECTURE 记录启动期禁写设置 |
-| 离线测试 | **149 passed / 0 failed**（`npm test`；默认不访问外网，仅 127.0.0.1 假服务与临时目录） |
-| Client bundle | 已由 `src/client/*.cjs` 生成（237,201 bytes，2.17.2 未改 client）；`test/cases/client.mjs` 校验字节一致，hooks 桩渲染覆盖加载/切页/价格表/设置/拉取/锁/钳制与高峰时段编辑页 |
+| 本轮完成 | 2.18.0（基于 upstream/main `1a9bda9`）：保留 2.17.1 max_completion_tokens 硬顶/修复与 2.17.2 启动延迟修复；合入公共 `gateway-http.js` 传输（壁钟超时/AbortSignal/响应上限/密钥脱敏）、Client 菜单拆分（tab-models/tab-pricing/tab-settings/schedule-editor/error-labels）、EasyConnect 安装器签名校验与 `-EasyConnectPath`、状态灯/回退弹窗生命周期守卫、智小航四个开放工具（2.18.0）与默认模型统一为 `deepseek-flash` |
+| 离线测试 | **190 passed / 0 failed**（`npm test`，含构建后的 dist 产物检查；默认不访问外网，仅 127.0.0.1 假服务与临时目录） |
+| Client bundle | `npm run build:client` 重新生成（242,338 bytes）；`test/cases/client.mjs` 校验 `client.js` 与 `renderClientBundle()` 字节一致，并断言拆分后的模块全部进入 bundle |
 | 真实价格 | 2026-12-14 再次对照实时 `GET /v1/models`（200，19 模型）：本地快照的 19 项 base tiers 与 schedule 全一致。**2.14.0 的推断价没有用真实 Key 在真实扣费下验证**；2.15.0 价格表与 2.16.0 新模型都不改变基准价快照 |
 | 真实 DSH settings | **未在运行中的 DSH 设置页点过保存**：用同形状 fake `SettingsForms` 单测 + 读取 DSH 源码；2.17.2 用真实 DSH 0.3.0-rc.4 宿主 + profile 副本验证了延迟修复会把 `1023999` 写成 `393216`（约 1s 后），但未在真实 Electron 窗口/真实用户 profile 上点测 |
 | 浏览器 UI | **未做真实浏览器视觉/焦点/IME/多标签页手测**；hooks 桩渲染测试覆盖新高峰时段编辑页/钟表弹层触发逻辑，但不等于真实浏览器 |
-| 构建产物 | **dist 仍是 2.12.0 的产物**（`../dist/dsh-plugin-nuaa-gateway` 71 个文件、约 26.89 MB；zip 约 26.24 MB）。**2.13.0～2.17.2 都没有重新构建/打包**：`../dist` 在会话 workspace 之外，需要另行批准后运行 `node scripts/build.mjs`；本轮未改 client（`client.js` 仍 237,201 bytes），字节一致测试通过 |
+| 构建产物 | 2.18.0 PR 分支已用 `node scripts/build.mjs` 重建（zip 位于当前 worktree 的 `../dist/dsh-plugin-nuaa-gateway-2.18.0.zip`；未覆盖主仓库旧 zip） |
+
+### 2.18.0 PR 分支补充（基于 upstream/main）
+
+- 本分支从 `upstream/main`（`1a9bda9`）新建，保留 upstream 的 2.17.1/2.17.2 修复、aliyun provider 与全部新提交；不修改 `src/host/plugin.js` / `models.js` 的启动延迟修复路径。
+- 默认模型：`constants.js` 的 `PRIMARY_MODEL` / `FALLBACK_MODEL`、`cordis.patch.yml` 的 `agent-default-model` 与文档统一为 `deepseek-flash`（`deepseek-v4.1-flash` 仍为可选模型，272144 保守值保留）。
+- 安装器签名：`install.ps1` 保留 UTF-8 BOM；签名失败/显式路径不存在时退出码 1，不执行安装器；`vendor/EasyConnectInstaller.exe` 继续入库、不迁 LFS。
+- 旧发布 zip 仅在主仓库 `dsh-插件/dist` 中保留并另行待确认，未删除。
 
 ## 2. 2.16.0～2.17.2 网关拉取模型、设置锁、计价时段规则与 maxTokens 硬顶（可直接接力）
 
@@ -191,12 +198,12 @@ $env:SMOKE_LIVE='1'; npm test             # 本轮未跑；需 NUAA_GATEWAY_KEY 
 
 - **不要在 `plugin.apply()` 内等待 settings 写入**：`settings.mutate → configEditor.edit → hmr.runExclusive` 会与启动期 HMR 配置刷新的 `loader.await()`（等 `apply` 返回）死锁，宿主永不 `ready`、桌面端无窗口；启动修复必须走 `scheduleNuaaModelMaxTokenRepair` 延迟执行（AGENTS 不变量 20）。
 - 不要手改 `client.js`；改 `src/client/*.cjs` 后 `npm run build:client`，测试会验字节一致。
-- 不要把默认补丁的 4 个 1.02M 例外/默认模型 272144 / maxTokens 131072 改掉；运行时「模型设置」覆盖是 profile settings，不应改回补丁。
+- 不要把默认补丁的 4 个 1.02M 例外 / `deepseek-v4.1-flash` 的 272144 / maxTokens 131072 改掉；默认模型是 `deepseek-flash`（1024000 / 131072）；运行时「模型设置」覆盖是 profile settings，不应改回补丁。
 - 不要伪造 per-model default reasoning、不要加 `none/ultra` 键、不要 monkeypatch DSH 的 `ctx.llm`/`modelController`；不要用空选择、丢自定义字段/custom model 或整份替换 providers。
 - 不要把本地价格估算写成实际账单；必须保留“不含动态折扣、以 /v1/me 为准”的边界。
 - 不要把共享 Key 的其它消费、失败请求、混合模型批次或零增量写成单价观测/账单；推断必须带非负约束、按时段分桶并在秩不足时返回 `underdetermined`；默认不落盘，只有显式 `usageStorePath` 才写不含 prompt/响应/Key 的本地 JSON。
 - 不要把未手测的浏览器/真实 settings 说成通过；不要把真实 Key 写进仓库/日志。
-- 不要把网关标称 `context_window`/`max_tokens` 写成实际硬顶；拉取设置必须保留 `maxTokens < contextWindow` 约束与默认模型 272144 的提示。
+- 不要把网关标称 `context_window`/`max_tokens` 写成实际硬顶；拉取设置必须保留 `maxTokens < contextWindow` 约束与「标称值不等于实际硬顶」的提示（含 `deepseek-v4.1-flash` 272144 保守值与 max_completion_tokens 393216 上限）。
 - 不要把设置锁写进 DSH 模型条目（schema 无该字段）；锁只存 Host 可选 JSON/内存，且只阻止自动替换、不禁止手动编辑。
 - 不要把高峰时段规则说成改变网关实际计价；它只影响本机推断分桶与记录说明。不得把旧规则观测按新规则重算（用 `scheduleKey` 隔离并计数），不得把自定义规则写进 `pricing.js` 基准快照或伪造为网关折扣；`24:00` 只可作结束、不支持跨午夜；规则文件不含 prompt/响应/Key。
 

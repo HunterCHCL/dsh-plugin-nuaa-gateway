@@ -12,11 +12,16 @@
     # 3) 装到别的 profile（例如 web）
     powershell -ExecutionPolicy Bypass -File .\install.ps1 -Profile web
 
+    # 4) 指定另一个 EasyConnect 安装器（默认 vendor\EasyConnectInstaller.exe）
+    powershell -ExecutionPolicy Bypass -File .\install.ps1 -EasyConnectPath D:\path\to\EasyConnectInstaller.exe
+
   装完必须重启 DSH；环境变量对已经启动的进程无效。
+  任何将要执行的 EasyConnect 安装器都必须通过 Authenticode 签名校验（Sangfor），失败即中止。
 #>
 param(
   [string]$Key,
-  [string]$Profile = "desktop"
+  [string]$Profile = "desktop",
+  [string]$EasyConnectPath
 )
 
 $ErrorActionPreference = "Stop"
@@ -42,6 +47,39 @@ if (-not (Test-Path (Join-Path $pluginDir 'cordis.patch.yml'))) {
 # ---------------------------------------------------------------------------
 $ecExe = "C:\Program Files (x86)\Sangfor\SSL\EasyConnect\EasyConnect.exe"
 $ecVendor = Join-Path $pluginDir "vendor\EasyConnectInstaller.exe"
+$ecInstaller = $ecVendor
+$customInstaller = -not [string]::IsNullOrWhiteSpace($EasyConnectPath)
+if ($customInstaller) {
+  $ecInstaller = if ([System.IO.Path]::IsPathRooted($EasyConnectPath)) {
+    $EasyConnectPath
+  } else {
+    Join-Path $pluginDir $EasyConnectPath
+  }
+  if (-not (Test-Path -LiteralPath $ecInstaller -PathType Leaf)) {
+    throw "[error] EasyConnect 安装器不存在：$ecInstaller（-EasyConnectPath 指定的路径不可用），已中止安装。"
+  }
+}
+
+function Assert-EasyConnectSignature {
+  param([Parameter(Mandatory = $true)][string]$Path)
+  $signature = Get-AuthenticodeSignature -LiteralPath $Path
+  if ($signature.Status -ne 'Valid') {
+    throw "[error] EasyConnect 安装器 Authenticode 签名校验失败：$Path（$($signature.Status)：$($signature.StatusMessage)）。已中止安装，不会执行该文件。"
+  }
+  if ($null -eq $signature.SignerCertificate) {
+    throw "[error] EasyConnect 安装器没有可用的签名证书：$Path。已中止安装，不会执行该文件。"
+  }
+  $subject = [string]$signature.SignerCertificate.Subject
+  if ($subject -notmatch 'Sangfor|深信服') {
+    throw "[error] EasyConnect 安装器签名者不是预期的 Sangfor：$subject。已中止安装，不会执行该文件。"
+  }
+  Write-Host "[ok] EasyConnect 安装器 Authenticode 签名有效：$subject"
+}
+
+# 显式指定的覆盖路径先校验；即便本机已装 EasyConnect，也绝不跳过用户要求校验的文件。
+if ($customInstaller) {
+  Assert-EasyConnectSignature -Path $ecInstaller
+}
 
 function Test-EasyConnect {
   if (Test-Path $ecExe) { return $true }
@@ -62,15 +100,16 @@ function Test-Admin {
 
 if (Test-EasyConnect) {
   Write-Host "[ok] 已检测到 EasyConnect"
-} elseif (Test-Path $ecVendor) {
+} elseif (Test-Path -LiteralPath $ecInstaller -PathType Leaf) {
+  if (-not $customInstaller) { Assert-EasyConnectSignature -Path $ecInstaller }
   Write-Host "[install] 未检测到 EasyConnect，开始安装随包附带的客户端"
   $admin = Test-Admin
   try {
     if ($admin) {
-      Start-Process -FilePath $ecVendor -ArgumentList "/S" -Wait
+      Start-Process -FilePath $ecInstaller -ArgumentList "/S" -Wait
     } else {
       Write-Host "[info] 安装客户端需要管理员权限，会弹出 UAC，请点「是」"
-      Start-Process -FilePath $ecVendor -ArgumentList "/S" -Verb RunAs -Wait
+      Start-Process -FilePath $ecInstaller -ArgumentList "/S" -Verb RunAs -Wait
     }
   } catch {
     Write-Warning "[warn] 静默安装未完成：$($_.Exception.Message)"
@@ -82,8 +121,8 @@ if (Test-EasyConnect) {
   if (-not (Test-EasyConnect)) {
     Write-Warning "[warn] 静默安装没有生效，改为交互安装；请在向导里点完下一步。"
     try {
-      if ($admin) { Start-Process -FilePath $ecVendor -Wait }
-      else { Start-Process -FilePath $ecVendor -Verb RunAs -Wait }
+      if ($admin) { Start-Process -FilePath $ecInstaller -Wait }
+      else { Start-Process -FilePath $ecInstaller -Verb RunAs -Wait }
     } catch {
       Write-Warning "[warn] 交互安装也失败了：$($_.Exception.Message)"
     }
@@ -96,7 +135,7 @@ if (Test-EasyConnect) {
     Write-Warning "       手动安装：https://v.nuaa.edu.cn"
   }
 } else {
-  Write-Warning "[warn] 未检测到 EasyConnect，包里也没有 vendor\EasyConnectInstaller.exe。"
+  Write-Warning "[warn] 未检测到 EasyConnect，也没有找到 EasyConnect 安装器（默认 vendor\EasyConnectInstaller.exe）。"
   Write-Warning "       需要校外使用时，请手动安装：https://v.nuaa.edu.cn"
 }
 
@@ -107,5 +146,5 @@ Write-Host "[install] $pluginDir  ->  profile $Profile"
 dsh plugin --profile $Profile add $pluginDir
 if ($LASTEXITCODE -ne 0) { throw "dsh plugin add 失败，退出码 $LASTEXITCODE" }
 
-Write-Host "[done] 安装完成。请重启 DSH，然后新建会话：模型选择器里应出现「NUAA 网关 / DeepSeek V4.1 Flash (NUAA)」。"
+Write-Host "[done] 安装完成。请重启 DSH，然后新建会话：模型选择器里应出现「NUAA 网关 / DeepSeek Flash」。"
 Write-Host "       输入框左下角会出现一个校园网状态灯：绿色=校内可达，黄/红时点一下即可拉起 EasyConnect。"

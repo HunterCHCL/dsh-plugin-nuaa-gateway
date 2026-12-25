@@ -8,13 +8,11 @@
  * the DSH settings write still persists selected model entries through
  * ctx.settings.mutate, never through this module.
  */
-import http from 'node:http';
-import https from 'node:https';
 import {
   GATEWAY_CATALOG_TIMEOUT_MS, GATEWAY_MAX_COMPLETION_TOKENS, GATEWAY_OUTPUT_TOKEN_CAP,
-  GATEWAY_TOTAL_LIMIT,
-  MAX_GATEWAY_CATALOG_BODY_BYTES,
+  GATEWAY_TOTAL_LIMIT, MAX_GATEWAY_CATALOG_BODY_BYTES,
 } from './constants.js';
+import { requestGatewayJson } from './gateway-http.js';
 import { gatewayBase, resolveGatewayKey } from './quota.js';
 import { MODEL_LOCK_MAX_ID_LENGTH, MODEL_LOCK_MAX_NAME_LENGTH } from './model-locks.js';
 import { NUAA_MODEL_LIMITS, NUAA_MODELS, NUAA_REASONING_EFFORTS } from './models.js';
@@ -103,83 +101,33 @@ export async function fetchGatewayModels(ctx, config, deps = {}) {
     ? deps.timeoutMs : GATEWAY_CATALOG_TIMEOUT_MS;
   const maxBytes = typeof deps.maxBytes === 'number' && Number.isFinite(deps.maxBytes) && deps.maxBytes > 0
     ? deps.maxBytes : MAX_GATEWAY_CATALOG_BODY_BYTES;
-  return new Promise((resolve) => {
-    let settled = false;
-    const finish = (value) => {
-      if (settled) return;
-      settled = true;
-      resolve(value);
-    };
-    const transport = target.protocol === 'http:' ? http : https;
-    let request;
-    try {
-      request = transport.request({
-        hostname: target.hostname,
-        ...(target.port === '' ? {} : { port: Number(target.port) }),
-        path: target.pathname + target.search,
-        method: 'GET',
-        family: 4,
-        timeout: timeoutMs,
-        headers: {
-          authorization: 'Bearer ' + key,
-          'user-agent': 'dsh-nuaa-gateway-catalog',
-          accept: 'application/json',
-        },
-      }, (response) => {
-        let body = '';
-        let bytes = 0;
-        response.setEncoding('utf8');
-        response.on('data', (chunk) => {
-          bytes += Buffer.byteLength(chunk);
-          if (bytes > maxBytes) {
-            response.destroy();
-            finish({ ok: false, error: 'RESPONSE_TOO_LARGE' });
-            return;
-          }
-          body += chunk;
-        });
-        response.on('error', () => finish({ ok: false, error: 'RESPONSE_ERROR' }));
-        response.on('aborted', () => finish({ ok: false, error: 'RESPONSE_ABORTED' }));
-        response.on('end', () => {
-          if (settled) return;
-          if (response.statusCode !== 200) {
-            finish({ ok: false, error: 'HTTP ' + String(response.statusCode), status: response.statusCode });
-            return;
-          }
-          let parsed;
-          try {
-            parsed = JSON.parse(body);
-          } catch (error) {
-            finish({ ok: false, error: 'BAD_JSON' });
-            return;
-          }
-          const normalized = parseGatewayModels(parsed);
-          if (normalized.ok !== true) {
-            finish(normalized);
-            return;
-          }
-          const now = typeof deps.now === 'function' ? deps.now() : Date.now();
-          finish({
-            ok: true,
-            fetchedAt: new Date(now).toISOString(),
-            models: normalized.models,
-            ignored: normalized.ignored,
-          });
-        });
-      });
-    } catch (error) {
-      finish({ ok: false, error: error instanceof Error ? (error.code ?? error.message) : String(error) });
-      return;
-    }
-    request.on('timeout', () => {
-      request.destroy();
-      finish({ ok: false, error: 'TIMEOUT' });
-    });
-    request.on('error', (error) => {
-      finish({ ok: false, error: error instanceof Error ? (error.code ?? error.message) : String(error) });
-    });
-    request.end();
+  const result = await requestGatewayJson({
+    url: target,
+    method: 'GET',
+    headers: {
+      authorization: 'Bearer ' + key,
+      'user-agent': 'dsh-nuaa-gateway-catalog',
+      accept: 'application/json',
+    },
+    timeoutMs,
+    maxBytes,
+    signal: deps.signal,
+    secrets: [key],
   });
+  if (result.ok !== true) {
+    if (result.kind === 'http') return { ok: false, error: 'HTTP ' + String(result.status), status: result.status };
+    if (result.kind === 'too_large') return { ok: false, error: result.error, limit: result.limit };
+    return { ok: false, error: typeof result.error === 'string' ? result.error : 'NETWORK' };
+  }
+  const normalized = parseGatewayModels(result.json);
+  if (normalized.ok !== true) return normalized;
+  const now = typeof deps.now === 'function' ? deps.now() : Date.now();
+  return {
+    ok: true,
+    fetchedAt: new Date(now).toISOString(),
+    models: normalized.models,
+    ignored: normalized.ignored,
+  };
 }
 
 function effortMap() {

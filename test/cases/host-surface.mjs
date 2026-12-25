@@ -19,10 +19,10 @@ export async function run({ check, equal, assert }) {
       equal(typeof route.fetch, 'function', path + ' fetch');
     }
   });
-  await check('五个工具（含 campus_diag）', () => {
+  await check('九个工具（含 campus_diag 与四个智小航开放工具）', () => {
     const { tools } = createHostFixture({});
     equal([...tools.keys()].sort().join(','),
-      'nuaa_campus_connect,nuaa_campus_diag,nuaa_campus_status,nuaa_gateway_health,nuaa_gateway_route');
+      'nuaa_ai_detect,nuaa_campus_connect,nuaa_campus_diag,nuaa_campus_status,nuaa_gateway_health,nuaa_gateway_route,nuaa_web_deep_search,nuaa_web_fetch,nuaa_web_search');
   });
   await check('每个工具都有 render 与并发声明', () => {
     const { tools } = createHostFixture({});
