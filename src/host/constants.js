@@ -25,7 +25,8 @@ export const DNS_QUERY_TIMEOUT_MS = 3000;
 
 /** Gateway route declared in this bundle's patch. */
 export const PRIMARY_PROVIDER = 'nuaa';
-export const PRIMARY_MODEL = 'deepseek-v4.1-flash';
+/** Newest 1214 Flash; the old deepseek-v4.1-flash stays available in the catalog. */
+export const PRIMARY_MODEL = 'deepseek-flash';
 /** Built-in route used when the gateway fails. */
 export const FALLBACK_PROVIDER = 'deepseek-official';
 export const FALLBACK_MODEL = 'deepseek-flash';

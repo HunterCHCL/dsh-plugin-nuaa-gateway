@@ -1,6 +1,29 @@
 # 更新日志 · Changelog
 
-本插件是「南航网关」的 DSH bundle：19 个 NUAA 模型 + 思考档位 + 询问式回退 + 模型可见性选择器 + 五个诊断/校园工具 + 输入框状态灯。
+本插件是「南航网关」的 DSH bundle：19 个 NUAA 模型 + 思考档位 + 询问式回退 + 模型可见性选择器 + 五个诊断/校园工具 + 四个智小航开放工具 + 输入框状态灯。
+
+## 2.18.0 (2026-12-26)
+
+基于 upstream/main `1a9bda9`（保留 2.17.1 max_completion_tokens 硬顶/修复与 2.17.2 启动延迟修复、aliyun provider 与全部上游提交）的维护与功能版本。
+
+### 新增与修复
+
+- **智小航开放工具（四个）**：新增 `src/host/web-tools.js` 与 `src/host/tools/web-tools.js`，接入 `nuaa_web_search`、`nuaa_web_fetch`、`nuaa_web_deep_search`、`nuaa_ai_detect`（`/v1/tools/*`），工具总数 5 → 9；含参数校验、响应规范化/截断渲染、401/403(校内限制 vs 策略)/404/415/429/5xx 分类与错误详情脱敏。AI率检测受校内访问策略影响（实测期间会返回 403 `CAMPUS_ONLY`），不保证总是可用。
+- **公共 HTTP 传输**：新增 `src/host/gateway-http.js` 的 `requestGatewayJson()` / `redactSecrets()`：统一壁钟超时、`AbortSignal` 预取消与请求中取消、响应体上限先结算再 `destroy` 并返回 `limit`、`sk-…`/Bearer/原始密钥脱敏；`quota.js` 的 `fetchGatewayAccount`、`gateway-catalog.js` 的 `fetchGatewayModels`（保留 393216 硬顶钳制）与 `web-tools.js` 的 `callGatewayTool` 全部复用。`classifyToolStatus` 的 401 提示使用配置的 `apiKeyEnv` 而非硬编码默认变量；`routes.js` 的 `/models/fetch` catch `message` 透出前经公共脱敏。
+- **Client 拆分与生命周期**：`src/client/model-picker.cjs` 拆为外壳编排 + `error-labels.cjs` / `tab-models.cjs` / `tab-pricing.cjs` / `tab-settings.cjs` / `schedule-editor.cjs` 纯视图模块；`scripts/build-client.mjs` 写盘后回读校验与 `renderClientBundle()` 字节一致。`campus-chip.cjs` 的 connect 定时器保存并在卸载时 `clearTimeout`，`refresh()` 异步后检查 `aliveRef`；`fallback-gate.cjs` 的 Escape/answer 顶部 `if (busy) return`（另有 `busyRef` 防同步重复提交），异步后检查 `aliveRef`。
+- **EasyConnect 安装器签名校验**：`install.ps1` 新增可选 `-EasyConnectPath`；执行安装器前用 `Get-AuthenticodeSignature` 校验 `Status=Valid` 且签名者为 Sangfor，失败或显式路径不存在时中止（退出码 1）；保留 vendor 原安装器与原有缺省警告分支。
+- **默认模型统一**：`src/host/constants.js` 的 `PRIMARY_MODEL`/`FALLBACK_MODEL`、`cordis.patch.yml` 的 `agent-default-model` 与 AGENTS/README/DEPLOY/ARCHITECTURE 文档统一为 `deepseek-flash`；`deepseek-v4.1-flash` 仍保留为可选模型（272144 保守值与 393216 max_completion_tokens 硬顶均保留）。
+- **清理与归档**：移除仓库中 0 字节垃圾文件 `__noop`；新增 `.gitignore`；`docs/WORKLOG.md` 原文按月份/大版本归档到 `docs/worklog/2026-12/v2.md`，新 WORKLOG 保留索引与本轮记录。
+
+### 测试与构建
+
+- 新增 `test/cases/gateway-http.mjs`（壁钟滴水超时、预取消/请求中取消、超上限先结算、HTTP 正文/结果脱敏、路由 catch 脱敏）、`test/cases/client-guards.mjs`（状态灯定时器卸载清理/卸载后不写状态、FallbackGate busy/alive 守卫）、`test/cases/web-tools.mjs`（开放工具离线桩测试）；`client.mjs` 增加拆分模块全部进入 bundle 断言，`config.mjs` 断言默认模型 `deepseek-flash`。
+- `npm run build:client` → `client.js` 242,338 bytes；`npm test` → **190 passed / 0 failed**（离线，默认跳过真实网关；构建后含 dist 产物检查）。
+- 重新构建 2.18.0 发布包（`node scripts/build.mjs`）；`vendor/EasyConnectInstaller.exe` 继续入库、不迁 LFS；旧 zip 保留未删。
+
+### 边界
+
+- 真实网关 `SMOKE_LIVE=1` 与真实浏览器/DSH Electron 窗口未在本次 PR 环节重跑；安装器仅验证了签名查询与失败路径，未实际执行安装。上游 2.17.1/2.17.2 的实测结论保持原样。
 
 ## 2.17.2 (2026-12-26)
 

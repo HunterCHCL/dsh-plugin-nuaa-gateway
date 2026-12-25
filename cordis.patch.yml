@@ -40,8 +40,9 @@
         # 容量公式：除指定的 4 个 1.02M 模型外，contextWindow = min(目录 context_window, 272144)；
         # 这 4 个（deepseek-flash、deepseek-v4-pro-0813、deepseek/deepseek-v4-pro-0813、
         # deepseek/deepseek-v4.1-flash）按目录标称用 1024000（2026-12-14 用户要求，
-        # 未逐模型实测网关合计上限）；默认 deepseek-v4.1-flash 仍是 272144。
-        # maxTokens = min(目录 max_tokens, 131072)。272144 是 deepseek-v4.1-flash
+        # 未逐模型实测网关合计上限）；默认模型是 deepseek-flash（1024000）。
+        # deepseek-v4.1-flash 仍保守声明 272144；maxTokens = min(目录 max_tokens, 131072)。
+        # 272144 是 deepseek-v4.1-flash
         # 已实测的网关「输入 + max_completion_tokens」合计硬顶；其它模型的
         # 实际合计上限尚未逐模型测量，先用该保守上限，避免 DSH 压缩触发过晚。
         # DSH 0.3.0-rc.2 的推理等级键只支持 7 个：off/minimal/low/medium/high/xhigh/max。
@@ -412,7 +413,7 @@
   name: '@deepseek-ai/dsh-agent-default-model'
   config:
     provider: nuaa
-    model: deepseek-v4.1-flash
+    model: deepseek-flash
 - insert:
     - id: nuaa-gateway
       name: '@local/dsh-nuaa-gateway'

@@ -67,7 +67,12 @@ export function renderClientBundle(rootDir = root) {
 /** Write client.js from src/client (used by build.mjs and standalone runs). */
 export function buildClientBundle(rootDir = root) {
   const output = renderClientBundle(rootDir);
-  writeFileSync(join(rootDir, 'client.js'), output);
+  const target = join(rootDir, 'client.js');
+  writeFileSync(target, output);
+  // Byte-for-byte self check: the written artifact must equal a fresh render.
+  if (readFileSync(target, 'utf8') !== output) {
+    throw new Error('[client] client.js 与 renderClientBundle() 的字节不一致');
+  }
   return output;
 }
 

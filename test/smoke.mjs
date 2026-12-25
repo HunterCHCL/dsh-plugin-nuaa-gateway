@@ -22,8 +22,11 @@ const cases = [
   ['10. 本地记录价格表', await import('./cases/price-book.mjs')],
   ['11. 网关目录拉取、动态模型与设置锁', await import('./cases/catalog.mjs')],
   ['12. 模型计价高峰时段规则', await import('./cases/price-schedules.mjs')],
-  ['13. 清单、文档与构建', await import('./cases/build.mjs')],
-  ['14. 真实网关（SMOKE_LIVE=1 才跑）', await import('./cases/live.mjs')],
+  ['13. 智小航开放工具（联网搜索/网页抓取/深度搜索/AI率检测）', await import('./cases/web-tools.mjs')],
+  ['14. 网关 HTTP 公共传输（超时/取消/上限/脱敏）', await import('./cases/gateway-http.mjs')],
+  ['15. Client 生命周期守卫（状态灯定时器与回退弹窗 busy/alive）', await import('./cases/client-guards.mjs')],
+  ['16. 清单、文档与构建', await import('./cases/build.mjs')],
+  ['17. 真实网关（SMOKE_LIVE=1 才跑）', await import('./cases/live.mjs')],
 ];
 
 for (const [title, module] of cases) {
