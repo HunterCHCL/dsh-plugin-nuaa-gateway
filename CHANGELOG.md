@@ -2,6 +2,13 @@
 
 本插件是「南航网关」的 DSH bundle：19 个 NUAA 模型 + 思考档位 + 询问式回退 + 模型可见性选择器 + 五个诊断/校园工具 + 四个智小航开放工具 + 输入框状态灯。
 
+## 2.18.1 (2026-12-28)
+
+### 兼容性与小修
+
+- **支持 DSH 0.4.0-rc.1**：`engines.dsh` 从 `^0.3.0-rc.2` 放宽为 `^0.3.0-rc.2 || ^0.4.0-rc.1`，解除 DSH 0.4.0-rc.1 的 `incompatible-version` 拒绝；对照 DSH 0.4 升级指南核对本插件使用的全部宿主/客户端接口与 `llm-pi-ai` 字段均保持兼容。
+- 同步 `nuaa_gateway_health` 工具描述为默认模型 `deepseek-flash`，对齐 `scripts/build.mjs` 中 `vendor/` 注释，补充 `docs/NUAA-API-FINDINGS.md` 智小航四个开放工具的实测记录。
+
 ## 2.18.0 (2026-12-26)
 
 基于 upstream/main `1a9bda9`（保留 2.17.1 max_completion_tokens 硬顶/修复与 2.17.2 启动延迟修复、aliyun provider 与全部上游提交）的维护与功能版本。

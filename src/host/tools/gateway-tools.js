@@ -9,7 +9,7 @@ export function registerGatewayTools(ctx) {
   ctx.tools.register({
     name: 'nuaa_gateway_health',
     description:
-      '探测 NUAA 网关（token.nuaa.edu.cn）上的 deepseek-v4.1-flash 是否可用，返回可用性、耗时与失败原因。',
+      '探测 NUAA 网关（token.nuaa.edu.cn）上的 deepseek-flash（最新1214版）是否可用，返回可用性、耗时与失败原因。',
     parameters: { type: 'object', properties: {}, additionalProperties: false },
     output: {
       schema: {

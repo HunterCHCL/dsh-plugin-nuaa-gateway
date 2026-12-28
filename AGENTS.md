@@ -1,6 +1,6 @@
 # AGENTS.md — NUAA 网关插件的协作约定
 
-本仓库是 `@local/dsh-nuaa-gateway` 的 DSH bundle（当前 2.18.0，目标 DSH `^0.3.0-rc.2`）。**开始任何工作前先读本文件，再读 `docs/HANDOFF.md` 和 `docs/WORKLOG.md`。**
+本仓库是 `@local/dsh-nuaa-gateway` 的 DSH bundle（当前 2.18.1，目标 DSH `^0.3.0-rc.2 || ^0.4.0-rc.1`）。**开始任何工作前先读本文件，再读 `docs/HANDOFF.md` 和 `docs/WORKLOG.md`。**
 
 ## 先读哪些文档
 
@@ -83,7 +83,7 @@ $env:SMOKE_LIVE='1'; npm test    # 额外请求真实 /v1/me 与 /v1/models（�
 
 ## 已知未验证 / 常见坑
 
-- 本机 DSH Desktop 现为 **0.3.0-rc.4**（2.17.2 用其宿主进程验证启动修复）；接口契约在 **0.3.0-rc.2** 安装包核对；`engines.dsh: ^0.3.0-rc.2`，旧版 0.2.x 未验证。
+- `engines.dsh: ^0.3.0-rc.2 || ^0.4.0-rc.1`（2.17.2 在 DSH **0.3.0-rc.4** 宿主验证启动修复，2.18.1 在 **0.4.0-rc.1** 核对接口契约与插件热重载 9 个工具；接口契约亦在 **0.3.0-rc.2** 核对）；旧版 0.2.x 未验证。
 - 没有 API Key 时不要运行 `SMOKE_LIVE=1`；不要把 Key 写进任何仓库文件或日志。
 - 2026-12-14 真实 `/v1/models` 有 19 个模型；新模型出现/下线时按 `src/host/models.js` → `cordis.patch.yml` → `test/cases/config.mjs` → 文档 → `build:client`/构建 的顺序同步。`SMOKE_LIVE=1` 会验证内置 19 个 id 都在目录，但不会自动探测发现新模型。
 - 只有 `deepseek-v4.1-flash` 实测过完整合计上下文/关闭思考；4 个 1.02M 模型（`deepseek-flash`、`deepseek-v4-pro-0813`、`deepseek/deepseek-v4-pro-0813`、`deepseek/deepseek-v4.1-flash`）按用户要求使用目录标称 1024000，尚未逐模型实测网关实际合计上限；其它模型用同一 272144 上限保守封顶，尚未逐模型验证容量上限、全部档位和 off。19 个模型各发过一条 `reasoning_effort=high` 的极小 chat（均 200），但 HTTP 200 不等于档位强弱或稳定。

@@ -38,3 +38,12 @@
 - `vendor/EasyConnectInstaller.exe` 按用户确认继续入库（upstream 已跟踪同一文件，不迁 LFS、不删除）。
 - 主仓库 `dsh-插件/dist` 的旧 zip（`2.7.0/2.7.3/2.7.4/2.7.5/2.7.8` 与 `2.17.0`）保留未删，待确认后再处理。
 - 真实网关 `SMOKE_LIVE=1`、真实 DSH Electron/浏览器 UI 未在 PR 环节重跑；安装器未实际执行。
+
+## 2026-12-28 · 合入 2.18.1（DSH 0.4.0-rc.1 兼容与细节对齐）
+
+- 基于 `fix/upstream-http-client-guards`（`e9cadc8`）补充合入本地 `local/fixes-2.18.0` 的 `2.18.1` 改动：
+  - `package.json`：`version` 2.18.0 → 2.18.1，`engines.dsh` `^0.3.0-rc.2` → `^0.3.0-rc.2 || ^0.4.0-rc.1`；同步更新 `test/cases/build.mjs` 断言。
+  - `src/host/tools/gateway-tools.js`：`nuaa_gateway_health` 描述对齐默认模型 `deepseek-flash`。
+  - `scripts/build.mjs`：对齐 `vendor/` 注释。
+  - `docs/NUAA-API-FINDINGS.md`：保留上游 2026-12-25 `max_completion_tokens=393216` 实测结论，同时追加 2026-12-23 智小航 `/v1/tools/*` 四个开放工具实测记录。
+  - 同步 `AGENTS.md`、`CHANGELOG.md`、`docs/HANDOFF.md`。

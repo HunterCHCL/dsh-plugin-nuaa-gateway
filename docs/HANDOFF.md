@@ -1,14 +1,14 @@
 # HANDOFF — 当前状态与交接
 
-> 最后更新：2026-12-26（2.18.0 PR 分支）。本文件只讲当前可接力的状态；历史见 [WORKLOG.md](./WORKLOG.md)，协作约束见 [AGENTS.md](../AGENTS.md)。
+> 最后更新：2026-12-28（2.18.1 PR 分支）。本文件只讲当前可接力的状态；历史见 [WORKLOG.md](./WORKLOG.md)，协作约束见 [AGENTS.md](../AGENTS.md)。
 
 ## 1. 快照
 
 | 项 | 值 |
 |---|---|
-| 插件版本 | `2.18.0`（`package.json`） |
-| 目标 DSH | `^0.3.0-rc.2`（本机 0.3.0-rc.4） |
-| 本轮完成 | 2.18.0（基于 upstream/main `1a9bda9`）：保留 2.17.1 max_completion_tokens 硬顶/修复与 2.17.2 启动延迟修复；合入公共 `gateway-http.js` 传输（壁钟超时/AbortSignal/响应上限/密钥脱敏）、Client 菜单拆分（tab-models/tab-pricing/tab-settings/schedule-editor/error-labels）、EasyConnect 安装器签名校验与 `-EasyConnectPath`、状态灯/回退弹窗生命周期守卫、智小航四个开放工具（2.18.0）与默认模型统一为 `deepseek-flash` |
+| 插件版本 | `2.18.1`（`package.json`） |
+| 目标 DSH | `^0.3.0-rc.2 || ^0.4.0-rc.1` |
+| 本轮完成 | 2.18.1（基于 upstream/main `1a9bda9`）：保留 2.17.1 max_completion_tokens 硬顶/修复与 2.17.2 启动延迟修复；合入公共 `gateway-http.js` 传输（壁钟超时/AbortSignal/响应上限/密钥脱敏）、Client 菜单拆分（tab-models/tab-pricing/tab-settings/schedule-editor/error-labels）、EasyConnect 安装器签名校验与 `-EasyConnectPath`、状态灯/回退弹窗生命周期守卫、智小航四个开放工具、默认模型统一为 `deepseek-flash`，并放宽 `engines.dsh` 兼容 DSH 0.4.0-rc.1 |
 | 离线测试 | **190 passed / 0 failed**（`npm test`，含构建后的 dist 产物检查；默认不访问外网，仅 127.0.0.1 假服务与临时目录） |
 | Client bundle | `npm run build:client` 重新生成（242,338 bytes）；`test/cases/client.mjs` 校验 `client.js` 与 `renderClientBundle()` 字节一致，并断言拆分后的模块全部进入 bundle |
 | 真实价格 | 2026-12-14 再次对照实时 `GET /v1/models`（200，19 模型）：本地快照的 19 项 base tiers 与 schedule 全一致。**2.14.0 的推断价没有用真实 Key 在真实扣费下验证**；2.15.0 价格表与 2.16.0 新模型都不改变基准价快照 |
