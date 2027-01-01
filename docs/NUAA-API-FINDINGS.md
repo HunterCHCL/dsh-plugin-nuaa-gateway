@@ -231,3 +231,38 @@ node scripts/nuaa-fingerprint-compare.mjs
 ---
 
 相关：`docs/API-KEY-GUIDE.md`（`/v1/me` 简介）、`docs/WORKLOG.md`（实测原始记录）、`docs/HANDOFF.md`（当前验证边界）、`docs/ARCHITECTURE.md`（插件结构）。
+
+---
+
+## 2026-12-23 实测 · 智小航 `/v1/tools/*` 四个开放工具
+
+四个端点都在 `https://token.nuaa.edu.cn/v1/tools/` 下，用同一把网关 Key（`Authorization: Bearer`），与模型调用按次分开计费；响应里的 `cost` 量纲因端点而异，插件只原样透出。
+
+### 联网搜索 `POST /v1/tools/web-search`
+请求：`{ query, count?, allowed_domains?, blocked_domains?, categories?, language?, time_range? }`。
+- `query`：去掉首尾空白后至少 2 个字符；doc 说明 REST 接口不限制 400 字符（MCP 限 2–400）。
+- `count`：**可选，1–10，默认 8**（12-13 的旧文档要求必填且 ≥10，已过期）。实测：不传=8 条；5→5；1→1；0→1（下界钳制）；20→10（上界钳制）；小数截断、非数字按没传处理。
+- `allowed_domains` 与 `blocked_domains` 不能同时传（实测同时传 400）。
+- `categories`：`general`（不能与其它混用）/`it`/`science`/`q&a`/`repos`/`packages`。`time_range`：`day`/`week`/`month`/`year`（部分查询组合下会返回空或弱相关结果）。
+- 响应：`{ data: { provider: "searxng", results: [{ title, url, snippet, summary, siteName, datePublished? }], cost: 0.001 } }`；最多 10 条。`summary` 实测与 `snippet` 相同。`cost=0.001`（旧值 0.03）。
+
+### 网页抓取 `POST /v1/tools/web-fetch`
+请求：`{ url }`（http/https）。响应：`{ data: { url 最终地址, title 可能为空, content Markdown/文本（最多约 20 万字符）, cost: 0.002 } }`。
+- 只处理 `text/plain` 或 HTML/XML，其它类型返回 415；只解析静态页面、不执行 JS；HTML 最大 8 MB、正文最多 20 万字符、请求超时 20 秒、重定向最多 5 跳。
+- SSRF：拒绝 `localhost`、`*.localhost`、`*.local`、`*.localdomain`、`*.internal`、`metadata.google.internal`、`0.0.0.0`、`127.0.0.1`、`::1`，以及 10/8、127/8、0/8、169.254/16、172.16/12、192.168/16、100.64/10、IPv6 fc/fd/fe80 与 ::ffff 私网映射。实测 `127.0.0.1`、`10.0.0.1` 均 400 `url host is not allowed`。网关不做 DNS 反查。
+- 实测：example.com 200（156 字）、MDN 200（3632 字）、人民网 200（393 字）、eol.cn 200（2386 字）；`www.nuaa.edu.cn`、`news.qq.com`、`www.wikipedia.org` → 502 `fetch failed: fetch failed`；PDF URL → 502 超时（20.2 s）。
+
+### 深度搜索 `POST /v1/tools/web-deep-search`
+请求与 web-search 相同，`count` 1–10 **默认 5**（表示搜索后抓取正文的条数）。响应：`{ data: { results: [{ title, url, snippet, siteName?, datePublished?, content? }], cost: 0.01 } }`。
+- 先搜索再并发抓取前 count 条网页正文；单页抓取超时 20 秒、抓取失败不影响整次请求（失败条目只有 title/url/snippet，没有 content）；整体耗时受目标站点影响，文档建议 count ≤5 且客户端超时 ≥90 秒。实测默认 5 条约 22.1 s，count=2 约 23.8 s。
+- 搜索阶段失败返回 502。
+
+### AI率检测 `POST /v1/tools/ai-detection`
+请求：`{ text }`（非空字符串；缺省/非字符串返回 400 `{"error":"text is required"}`）。响应：`{ data: { overall_score: 0–100, total_chars, segments: [{ index, chars, score, excerpt }], billing_units, cost } }`。
+- 每 2000 字一段，`billing_units = ceil(total_chars/2000)`；`cost` 实测 5 / unit（不是 12-13 旧文档的 0.05 元/unit）。
+- 2026-12-13 实测全部样本恒为 0；2026-12-23 已修复：3480 字 AI 八股 overall=99（两段 99/99），2460 字口语 overall=28（分段 13/95），可给出真实倾向分。
+- 2026-12-23 晚些时候同一 Key 调用该端点持续 403 HTML「访问被禁止 / 当前系统仅限校内访问，校外请通过登录校综合服务门户或VPN系统进行访问」，而同一时间的 web-search/web-fetch 仍 200；是否与 EasyConnect VPN 出口被该端点上游策略拒绝有关尚未确认。
+- 网关文档声明：分数未经概率校准，仅供参考；偶发 502 `{"error":"AI detection failed"}` 重试一次通常通过，请求过快返回 429。
+
+### 插件接入（v2.18.0）
+`src/host/web-tools.js` 封装 `callGatewayTool` 与四个工具函数；`src/host/tools/web-tools.js` 注册 `nuaa_web_search`、`nuaa_web_fetch`、`nuaa_web_deep_search`、`nuaa_ai_detect`。403 按正文区分 `CAMPUS_ONLY`（校内限制页）与 `FORBIDDEN`（算力策略拒绝）。

@@ -100,6 +100,15 @@ export async function run({ check, equal, assert, deepEqual, root }) {
     equal(readFileSync(join(root, 'client.js'), 'utf8'), renderClientBundle(root));
   });
 
+  await check('拆分后的 Client 模块全部进入生成 bundle（error-labels/tab-*/schedule-editor）', () => {
+    const bundle = renderClientBundle(root);
+    for (const name of ['error-labels.cjs', 'tab-models.cjs', 'tab-pricing.cjs', 'tab-settings.cjs', 'schedule-editor.cjs']) {
+      assert(bundle.includes(JSON.stringify(name) + ': function'), 'bundle 缺少模块 ' + name);
+    }
+    assert(bundle.includes("require('./schedule-editor.cjs')") && bundle.includes("require('./tab-models.cjs')"),
+      'model-picker.cjs 外壳应 require 拆分后的模块');
+  });
+
   await check('生成 bundle 可在 VM 沙箱加载并注册三个槽位', () => {
     let definition;
     const sandbox = {

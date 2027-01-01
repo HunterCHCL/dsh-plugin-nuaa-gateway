@@ -10,7 +10,7 @@
 //
 // 设计前提：仓库里只有一份补丁模板（根目录 cordis.patch.yml），已经改成两处都读
 // 环境变量，所以 dist 版与源码版内容相同，这里不再生成第二份。
-// 唯一只存在于 dist 的是 vendor/ 里的第三方安装器：先抢救、再放回，重建不会弄丢。
+// 唯一只存在于 dist 或需要保留的第三方安装器在 vendor/：先抢救、再放回，重建不会弄丢。
 
 import {
   copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync,
@@ -96,7 +96,7 @@ function copy(rel) {
   copyFileSync(join(root, rel), to);
 }
 
-// 1) 抢救 vendor/ 里的第三方文件（源码树里没有，重建不能弄丢）
+// 1) 抢救 dist/vendor/ 里的第三方文件（若仅存在于 dist，重建时保留；源码树里已存在的会在第 4 步复制）
 const preserved = [];
 const distVendor = join(distDir, 'vendor');
 if (existsSync(distVendor)) {
@@ -144,7 +144,7 @@ for (const entry of manifest.files) {
     continue;
   }
   const full = join(root, entry);
-  if (!existsSync(full)) continue; // 例如源码树里的 vendor 只有 README
+  if (!existsSync(full)) continue; // 跳过清单里可选但当前未落地的路径
   if (statSync(full).isDirectory()) {
     for (const rel of walk(full)) {
       copy(relative(root, join(full, rel)));

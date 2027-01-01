@@ -58,6 +58,8 @@ function createFallbackGate(React, h) {
     const [busy, setBusy] = React.useState(false);
     const [failed, setFailed] = React.useState(false);
     const queueRef = React.useRef([]);
+    const aliveRef = React.useRef(true);
+    const busyRef = React.useRef(false);
     const current = queue.length > 0 ? queue[0] : null;
     const currentRef = React.useRef(null);
     currentRef.current = current;
@@ -65,11 +67,13 @@ function createFallbackGate(React, h) {
     React.useEffect(() => {
       let alive = true;
       let timer;
+      aliveRef.current = true;
       const poll = async () => {
         try {
           const response = await fetch(ASK_PATH, { credentials: 'include', cache: 'no-store' });
           if (response.ok) {
             const body = await response.json();
+            if (!alive || !aliveRef.current) return;
             const raw = Array.isArray(body && body.asks)
               ? body.asks
               : (body && body.ask !== null && body.ask !== undefined ? [body.ask] : []);
@@ -82,8 +86,11 @@ function createFallbackGate(React, h) {
             }
             // Muted sessions are answered silently, but the sticky choice is
             // also sent to the Host so its per-session memory stays in sync.
-            for (const ask of silent) await submit(ask.id, 'fallback-sticky');
-            if (alive) {
+            for (const ask of silent) {
+              if (!alive || !aliveRef.current) return;
+              await submit(ask.id, 'fallback-sticky');
+            }
+            if (alive && aliveRef.current) {
               const previousId = queueRef.current.length > 0 ? queueRef.current[0].id : null;
               const nextId = visible.length > 0 ? visible[0].id : null;
               if (nextId !== previousId) setFailed(false);
@@ -99,17 +106,26 @@ function createFallbackGate(React, h) {
       poll();
       return () => {
         alive = false;
+        aliveRef.current = false;
         window.clearTimeout(timer);
       };
     }, []);
 
     const answer = React.useCallback(async (action) => {
+      if (busy || busyRef.current) return;
       const cur = currentRef.current;
       if (cur === null || cur === undefined) return;
-      if (action === 'fallback-sticky') muteFor(cur.sessionId || '', MUTE_MS);
+      busyRef.current = true;
       setBusy(true);
       setFailed(false);
-      const accepted = await submit(cur.id, action);
+      if (action === 'fallback-sticky') muteFor(cur.sessionId || '', MUTE_MS);
+      let accepted = false;
+      try {
+        accepted = await submit(cur.id, action);
+      } finally {
+        busyRef.current = false;
+      }
+      if (!aliveRef.current) return;
       setBusy(false);
       if (accepted) {
         const next = queueRef.current.filter((item) => item.id !== cur.id);
@@ -120,19 +136,20 @@ function createFallbackGate(React, h) {
         // expired, in which case the next poll clears it).
         setFailed(true);
       }
-    }, []);
+    }, [busy]);
 
     const currentId = current === null ? null : current.id;
     React.useEffect(() => {
       if (currentId === null) return undefined;
       const onKeyDown = (event) => {
+        if (busy) return;
         if (event.key !== 'Escape') return;
         event.preventDefault();
         answer('cancel');
       };
       window.addEventListener('keydown', onKeyDown);
       return () => window.removeEventListener('keydown', onKeyDown);
-    }, [currentId, answer]);
+    }, [currentId, answer, busy]);
 
     if (current === null) return null;
 

@@ -2,6 +2,7 @@
 import { pendingAskViews, settleAsk } from './ask.js';
 import { campusStatus, launchCampusClient } from './campus.js';
 import { createGatewayCatalog } from './gateway-catalog.js';
+import { redactSecrets } from './gateway-http.js';
 import { createModelLockBook } from './model-locks.js';
 import { readNuaaModelState, saveNuaaModelState } from './models.js';
 import { createPriceBook } from './price-book.js';
@@ -112,7 +113,7 @@ export function registerRoutes(ctx, config, meter = null, priceBook = null, gate
           refreshed = {
             ok: false,
             error: 'FETCH_FAILED',
-            message: error instanceof Error ? error.message : String(error),
+            message: redactSecrets(error instanceof Error ? error.message : String(error)),
           };
         }
         if (refreshed === null || typeof refreshed !== 'object' || refreshed.ok !== true) {

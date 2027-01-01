@@ -20,7 +20,9 @@ export async function run({ check, equal, assert, deepEqual, root }) {
     equal(nuaa.apiKeyEnv, 'NUAA_GATEWAY_KEY');
     equal(nuaa.models[0].id, 'deepseek-v4.1-flash');
     equal(doc[1].config.provider, 'nuaa');
-    equal(doc[1].config.model, 'deepseek-v4.1-flash');
+    equal(doc[1].config.model, 'deepseek-flash');
+    equal(t.PRIMARY_MODEL, 'deepseek-flash');
+    equal(t.FALLBACK_MODEL, 'deepseek-flash');
     equal(doc[2].insert[0].id, 'nuaa-gateway');
     equal(doc[2].insert[0].config.apiKeyEnv, 'NUAA_GATEWAY_KEY');
   });

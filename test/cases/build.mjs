@@ -14,6 +14,7 @@ export async function run({ check, equal, assert, root }) {
     equal(pkg.dsh.client.immediately, true);
     equal(pkg.scripts.test, 'node test/smoke.mjs');
     equal(pkg.scripts.build, 'node scripts/build.mjs');
+    // 范围需同时覆盖 0.3.x 与 0.4.0-alpha.1+（含 0.4.0-rc.1）。
     equal(pkg.engines.dsh, '^0.3.0-rc.2 || ^0.4.0-alpha.1');
     assert(Array.isArray(pkg.dsh.client.inject), 'dsh.client.inject 应为数组');
     assert(pkg.dsh.client.inject.includes('@deepseek-ai/dsh-client-ui-layout'),

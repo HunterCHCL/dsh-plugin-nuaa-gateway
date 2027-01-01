@@ -1,6 +1,6 @@
 # AGENTS.md — NUAA 网关插件的协作约定
 
-本仓库是 `@local/dsh-nuaa-gateway` 的 DSH bundle（当前 2.18.0，目标 DSH `^0.3.0-rc.2 || ^0.4.0-alpha.1`）。**开始任何工作前先读本文件，再读 `docs/HANDOFF.md` 和 `docs/WORKLOG.md`。**
+本仓库是 `@local/dsh-nuaa-gateway` 的 DSH bundle（当前 2.18.1，目标 DSH `^0.3.0-rc.2 || ^0.4.0-alpha.1`，同时覆盖 0.3.x 与 0.4.0-alpha.1+ 含 0.4.0-rc.1）。**开始任何工作前先读本文件，再读 `docs/HANDOFF.md` 和 `docs/WORKLOG.md`。**
 
 ## 先读哪些文档
 
@@ -42,16 +42,16 @@ $env:SMOKE_LIVE='1'; npm test    # 额外请求真实 /v1/me 与 /v1/models（�
 | `src/host/price-book.js` | 本地记录的各时段价格表校验、整表替换、可选 JSON 文件存储 |
 | `src/host/price-schedules.js` | 逐模型计价高峰时段规则校验/签名/覆盖与默认 profile JSON 持久化（`priceScheduleStorePath`） |
 | `src/host/usage.js` | 捕获 DSH usage chunk、与 `/v1/me` budget_spent 增量配对、可选 JSON 存储、`monitorUsageStream` |
-| `src/host/routes.js` / `src/host/tools/*.js` | 八条 owner-only Fetch 路由（ask/campus/models/models fetch+models locks/usage/prices/schedules）、五个工具（gateway/campus 分文件） |
+| `src/host/routes.js` / `src/host/tools/*.js` | 八条 owner-only Fetch 路由（ask/campus/models/models fetch+models locks/usage/prices/schedules）、九个工具（gateway/campus/web 分文件；web 工具走 `/v1/tools/*`）；`src/host/gateway-http.js` 是额度/目录/开放工具共用的有界 HTTP JSON 传输与密钥脱敏 |
 | `src/host/testing.js` | `__testing` 聚合导出（保持旧导出名以免测试/工具破坏） |
-| `src/client/*.cjs` | Client 源码（CommonJS，供 bundler 使用）；三标签模型菜单与计价页高峰时段编辑页在 `model-picker.cjs`、`model-settings.cjs`、`model-pricing.cjs`、`model-usage.cjs`、`model-price-book.cjs`、`model-schedule.cjs`、`model-clock.cjs`、`model-preferences.cjs`、`model-styles.cjs`，入口是右键 `campus-chip.cjs` 的校园状态灯；`client.js` 是生成物，**不要手改** |
+| `src/client/*.cjs` | Client 源码（CommonJS，供 bundler 使用）；三标签模型菜单与计价页高峰时段编辑页外壳在 `model-picker.cjs`，纯视图拆分到 `tab-models.cjs` / `tab-pricing.cjs` / `tab-settings.cjs` / `schedule-editor.cjs` / `error-labels.cjs`，辅助模块为 `model-settings.cjs`、`model-pricing.cjs`、`model-usage.cjs`、`model-price-book.cjs`、`model-schedule.cjs`、`model-clock.cjs`、`model-preferences.cjs`、`model-styles.cjs`；入口是右键 `campus-chip.cjs` 的校园状态灯；`client.js` 是生成物，**不要手改** |
 | `scripts/build-client.mjs` | 零依赖 Client 打包器；`renderClientBundle(root)` 也被测试使用 |
 | `test/cases/*.mjs` | 按功能拆分的测试；入口 `test/smoke.mjs`；夹具 `test/fixtures/host.mjs` |
 | `cordis.patch.yml` / `package.json` | 路由/模型/插件清单；改版本时同步 `CHANGELOG.md` |
 
 ## 必须保持的不变量
 
-1. **上下文容量与 19 模型目录**：`src/host/models.js` 的 `NUAA_MODELS` 与 `cordis.patch.yml` 的 `providers.nuaa.models` 必须逐项一致（当前 19 个，`test/cases/config.mjs` 逐个比对）。除下面 4 个例外外，每项 `contextWindow = min(目录 context_window, GATEWAY_TOTAL_LIMIT)`、`maxTokens = min(目录 max_tokens, GATEWAY_OUTPUT_TOKEN_CAP)`；`deepseek-flash`、`deepseek-v4-pro-0813`、`deepseek/deepseek-v4-pro-0813`、`deepseek/deepseek-v4.1-flash` 的 `contextWindow = 1024000`（目录标称，2026-12-14 用户要求；尚未逐模型实测网关实际合计上限），这 4 个的 `maxTokens` 仍为 131072。默认模型仍是 `deepseek-v4.1-flash`，为 `contextWindow: 272144`、`maxTokens: 131072`。不要改回 1,000,000。改上限/目录时同时改 `constants.js`（`GATEWAY_LARGE_CONTEXT_LIMIT`）、`models.js`（`NUAA_LARGE_CONTEXT_MODEL_IDS`）、`cordis.patch.yml`、`test/cases/config.mjs` 和文档。上面是安装默认值；用户经「模型设置」写入 profile settings 的逐模型 `contextWindow` / `maxTokens` 可在目录标称上限内覆盖它，测试 `config.mjs` 仍比对默认目录；`maxTokens` 还必须受 `GATEWAY_MAX_COMPLETION_TOKENS`（393216，2026-12-25 用户报错的网关实际硬顶）约束，`NUAA_MODEL_LIMITS` 与网关目录 limits 已收紧。插件启动后由 `scheduleNuaaModelMaxTokenRepair`（延迟定时器）调用 `repairNuaaModelMaxTokens` 自动钳制已保存的超限 `maxTokens`（保留其它字段、带 revision）；`llm/stream` 另有 `__nuaaClamped` 运行时兜底；不要删除，也不得改成在 `plugin.apply()` 内等待写入（见不变量 20）。显式「拉取模型」新增的网关模型只存在运行期 overlay，不修改 `NUAA_MODELS` / `cordis.patch.yml` 默认目录；保存时通过 `settings.mutate` 写入 profile settings。拉取后内置模型的显示名使用网关 `display_name`（重名追加 id），保存时覆盖这些模型的 `name`；未识别自定义模型与其它字段保留。
+1. **上下文容量与 19 模型目录**：`src/host/models.js` 的 `NUAA_MODELS` 与 `cordis.patch.yml` 的 `providers.nuaa.models` 必须逐项一致（当前 19 个，`test/cases/config.mjs` 逐个比对）。除下面 4 个例外外，每项 `contextWindow = min(目录 context_window, GATEWAY_TOTAL_LIMIT)`、`maxTokens = min(目录 max_tokens, GATEWAY_OUTPUT_TOKEN_CAP)`；`deepseek-flash`、`deepseek-v4-pro-0813`、`deepseek/deepseek-v4-pro-0813`、`deepseek/deepseek-v4.1-flash` 的 `contextWindow = 1024000`（目录标称，2026-12-14 用户要求；尚未逐模型实测网关实际合计上限），这 4 个的 `maxTokens` 仍为 131072。默认模型是 `deepseek-flash`（`constants.js` 的 `PRIMARY_MODEL` / `FALLBACK_MODEL` 与 `cordis.patch.yml` 的 `agent-default-model` 保持一致），其默认 `contextWindow = 1024000`、`maxTokens = 131072`；`deepseek-v4.1-flash` 仍保留为可选目录模型，为 `contextWindow: 272144`、`maxTokens: 131072`。`deepseek-v4.1-flash` 的 272144 是已实测的保守值，不要改回 1,000,000。改上限/目录时同时改 `constants.js`（`GATEWAY_LARGE_CONTEXT_LIMIT`）、`models.js`（`NUAA_LARGE_CONTEXT_MODEL_IDS`）、`cordis.patch.yml`、`test/cases/config.mjs` 和文档。上面是安装默认值；用户经「模型设置」写入 profile settings 的逐模型 `contextWindow` / `maxTokens` 可在目录标称上限内覆盖它，测试 `config.mjs` 仍比对默认目录；`maxTokens` 还必须受 `GATEWAY_MAX_COMPLETION_TOKENS`（393216，2026-12-25 用户报错的网关实际硬顶）约束，`NUAA_MODEL_LIMITS` 与网关目录 limits 已收紧。插件启动后由 `scheduleNuaaModelMaxTokenRepair`（延迟定时器）调用 `repairNuaaModelMaxTokens` 自动钳制已保存的超限 `maxTokens`（保留其它字段、带 revision）；`llm/stream` 另有 `__nuaaClamped` 运行时兜底；不要删除，也不得改成在 `plugin.apply()` 内等待写入（见不变量 20）。显式「拉取模型」新增的网关模型只存在运行期 overlay，不修改 `NUAA_MODELS` / `cordis.patch.yml` 默认目录；保存时通过 `settings.mutate` 写入 profile settings。拉取后内置模型的显示名使用网关 `display_name`（重名追加 id），保存时覆盖这些模型的 `name`；未识别自定义模型与其它字段保留。
 2. **DSH 自愈失败透传**：`IMAGE_OFFLOAD_REQUIRED` 和 `CONTEXT_WINDOW_EXCEEDED` 必须原样 `yield` finish error（同一 `failure` 对象），不得进入重试/询问/回退。其它 adapter/DSH 自愈 code 出现时先查 DSH 源码再决定是否加入 `SELF_HEALING_CODES`。
 3. **零输出边界**：`attemptOnce` 只有在未发出 `text-delta` / `reasoning-delta` / `tool-call-delta` / `block-end` 时才返回 failure；已输出后的异常必须 rethrow，不能拼接第二段回答。
 4. **并发 ask**：`state.pendingAsks` 必须是按 id 的 Map；每个 ask 有 3s 未领取计时器。GET 领取所有 pending 条目，但**只有队首**启动 60s 计时，队首 settle 时 `promote()` 下一个——不要退回“所有 ask 同时开始 60s”。页面 GET 返回 `{ asks, ask }`；POST 按 id 精确结算，不匹配返回 409。
@@ -83,7 +83,7 @@ $env:SMOKE_LIVE='1'; npm test    # 额外请求真实 /v1/me 与 /v1/models（�
 
 ## 已知未验证 / 常见坑
 
-- 本机 DSH Desktop 现为 **0.4.0-alpha.1**（2.18.0 用其宿主验证 linked bundle 不再被 `incompatible-version` 拒绝；插件行 `active`、5 个 `nuaa_*` 工具与 3 个 Client slot 已注册）；接口契约按 **0.4.0-alpha.1** 安装包核对并保留 **0.3.0-rc.2** 兼容范围；`engines.dsh: ^0.3.0-rc.2 || ^0.4.0-alpha.1`，旧版 0.2.x 未验证（本轮未重跑 0.3 宿主）。
+- `engines.dsh: ^0.3.0-rc.2 || ^0.4.0-alpha.1`：同时覆盖 0.3.x 与 0.4.0-alpha.1+（含 0.4.0-rc.1）。2.17.2 在 DSH **0.3.0-rc.4** 宿主验证启动修复；2.18.0 在 **0.4.0-alpha.1** 宿主验证 linked bundle 不再被 `incompatible-version` 拒绝（插件行 `active`、5 个 `nuaa_*` 工具与 3 个 Client slot 已注册）；2.18.1 在 **0.4.0-rc.1** 核对接口契约与插件热重载 9 个工具，接口契约亦在 **0.3.0-rc.2** 核对；旧版 0.2.x 未验证。
 - 没有 API Key 时不要运行 `SMOKE_LIVE=1`；不要把 Key 写进任何仓库文件或日志。
 - 2026-12-14 真实 `/v1/models` 有 19 个模型；新模型出现/下线时按 `src/host/models.js` → `cordis.patch.yml` → `test/cases/config.mjs` → 文档 → `build:client`/构建 的顺序同步。`SMOKE_LIVE=1` 会验证内置 19 个 id 都在目录，但不会自动探测发现新模型。
 - 只有 `deepseek-v4.1-flash` 实测过完整合计上下文/关闭思考；4 个 1.02M 模型（`deepseek-flash`、`deepseek-v4-pro-0813`、`deepseek/deepseek-v4-pro-0813`、`deepseek/deepseek-v4.1-flash`）按用户要求使用目录标称 1024000，尚未逐模型实测网关实际合计上限；其它模型用同一 272144 上限保守封顶，尚未逐模型验证容量上限、全部档位和 off。19 个模型各发过一条 `reasoning_effort=high` 的极小 chat（均 200），但 HTTP 200 不等于档位强弱或稳定。
