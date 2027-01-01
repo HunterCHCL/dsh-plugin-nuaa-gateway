@@ -14,7 +14,7 @@ export async function run({ check, equal, assert, root }) {
     equal(pkg.dsh.client.immediately, true);
     equal(pkg.scripts.test, 'node test/smoke.mjs');
     equal(pkg.scripts.build, 'node scripts/build.mjs');
-    equal(pkg.engines.dsh, '^0.3.0-rc.2');
+    equal(pkg.engines.dsh, '^0.3.0-rc.2 || ^0.4.0-rc.1');
     assert(pkg.files.includes('src'), '分发的源码模块应在 files 里');
     assert(pkg.files.includes('test'), '测试应在 files 里');
     equal(typeof pkg.version, 'string');

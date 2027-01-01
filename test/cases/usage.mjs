@@ -355,8 +355,9 @@ export async function run({ check, equal, assert, deepEqual }) {
     try {
       const store = t.createFileUsageStore(file);
       equal(store.load(), null, '缺失文件应返回 null');
+      const recentAt = Date.now() - 60_000;
       const observation = {
-        model: 'glm-5.3', at: Date.parse('2026-12-14T05:00:00Z'), firstAt: Date.parse('2026-12-14T05:00:00Z'),
+        model: 'glm-5.3', at: recentAt, firstAt: recentAt,
         requests: 1, input: 1000, cacheRead: 0, cacheWrite: 0, output: 100, cost: 0.0108,
       };
       store.save({ version: t.USAGE_STORE_VERSION, observations: [observation] });

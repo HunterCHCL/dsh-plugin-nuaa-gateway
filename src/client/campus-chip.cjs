@@ -11,6 +11,16 @@ function createCampusChip(React, h) {
     const [state, setState] = React.useState(null);
     const [note, setNote] = React.useState('');
     const [busy, setBusy] = React.useState(false);
+    const aliveRef = React.useRef(true);
+    const connectTimersRef = React.useRef({ refresh: null, note: null });
+
+    const clearConnectTimer = (key) => {
+      const id = connectTimersRef.current[key];
+      if (id !== null && id !== undefined) {
+        window.clearTimeout(id);
+        connectTimersRef.current[key] = null;
+      }
+    };
 
     const refresh = React.useCallback(async () => {
       try {
@@ -20,25 +30,36 @@ function createCampusChip(React, h) {
           ? AbortSignal.timeout(12000)
           : undefined;
         const response = await fetch(CAMPUS_PATH, { credentials: 'include', cache: 'no-store', signal });
-        if (response.ok) setState(await response.json());
+        if (!aliveRef.current) return;
+        if (response.ok) {
+          const body = await response.json();
+          if (aliveRef.current) setState(body);
+        }
       } catch (error) {
         // Host restarting or page detached: keep the last known verdict.
       }
     }, []);
 
     React.useEffect(() => {
-      let alive = true;
-      const tick = () => { if (alive) void refresh(); };
+      aliveRef.current = true;
+      const tick = () => { if (aliveRef.current) void refresh(); };
       tick();
       const timer = window.setInterval(tick, CAMPUS_POLL_MS);
       return () => {
-        alive = false;
+        aliveRef.current = false;
         window.clearInterval(timer);
+        for (const key of ['refresh', 'note']) {
+          const id = connectTimersRef.current[key];
+          if (id !== null && id !== undefined) window.clearTimeout(id);
+          connectTimersRef.current[key] = null;
+        }
       };
     }, [refresh]);
 
     const connect = React.useCallback(async () => {
       if (busy) return;
+      clearConnectTimer('refresh');
+      clearConnectTimer('note');
       setBusy(true);
       try {
         const response = await fetch(CAMPUS_PATH, {
@@ -48,17 +69,27 @@ function createCampusChip(React, h) {
           body: JSON.stringify({ action: 'connect' }),
         });
         const body = await response.json().catch(() => null);
+        if (!aliveRef.current) return;
         if (body?.already === true) setNote('已在校园网');
         else if (body?.error === 'client-not-found') setNote('未装 EasyConnect');
         else if (body?.started === true) setNote('已启动，请登录');
         else if (body?.alreadyRunning === true) setNote('客户端已在运行');
         else setNote('启动失败');
-        window.setTimeout(() => { void refresh(); }, 1500);
+        connectTimersRef.current.refresh = window.setTimeout(() => {
+          connectTimersRef.current.refresh = null;
+          if (aliveRef.current) void refresh();
+        }, 1500);
       } catch (error) {
-        setNote('请求失败');
+        if (aliveRef.current) setNote('请求失败');
+      } finally {
+        if (aliveRef.current) {
+          setBusy(false);
+          connectTimersRef.current.note = window.setTimeout(() => {
+            connectTimersRef.current.note = null;
+            if (aliveRef.current) setNote('');
+          }, 4000);
+        }
       }
-      setBusy(false);
-      window.setTimeout(() => setNote(''), 4000);
     }, [busy, refresh]);
 
     const verdict = state === null ? 'unknown' : state.verdict;

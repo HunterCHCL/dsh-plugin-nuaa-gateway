@@ -1,10 +1,9 @@
 /** Gateway key resolution and the /v1/me quota side query. */
-import http from 'node:http';
-import https from 'node:https';
 import { createHash } from 'node:crypto';
 import {
   DEFAULT_BASE_URL, DEFAULT_KEY_ENV, MAX_ACCOUNT_BODY_BYTES, QUOTA_CACHE_MS,
 } from './constants.js';
+import { requestGatewayJson } from './gateway-http.js';
 import { state } from './state.js';
 
 /** Resolve a trimmed string field from this plugin's row config. */
@@ -67,74 +66,37 @@ export function gatewayAccountUrl(config) {
 /**
  * One key-authenticated GET /v1/me: the account's cycle budget and wallet.
  * Uses URL protocol and port too, so a configured local/custom endpoint works.
+ * @param {number | { timeoutMs?: number, maxBytes?: number, signal?: AbortSignal }} [options]
  */
-export async function fetchGatewayAccount(ctx, config, timeoutMs = 6000) {
+export async function fetchGatewayAccount(ctx, config, options = {}) {
+  const deps = typeof options === 'number'
+    ? { timeoutMs: options }
+    : (options !== null && typeof options === 'object' ? options : {});
+  const timeoutMs = typeof deps.timeoutMs === 'number' && Number.isFinite(deps.timeoutMs) && deps.timeoutMs > 0
+    ? deps.timeoutMs : 6000;
+  const maxBytes = typeof deps.maxBytes === 'number' && Number.isFinite(deps.maxBytes) && deps.maxBytes > 0
+    ? deps.maxBytes : MAX_ACCOUNT_BODY_BYTES;
   const key = await resolveGatewayKey(ctx, config);
   if (key === '') return { ok: false, error: 'NO_KEY' };
   const target = gatewayAccountUrl(config);
   if (target === null) return { ok: false, error: 'BAD_BASE_URL' };
-  return new Promise((resolve) => {
-    let settled = false;
-    const finish = (value) => {
-      if (settled) return;
-      settled = true;
-      resolve(value);
-    };
-    const transport = target.protocol === 'http:' ? http : https;
-    let request;
-    try {
-      request = transport.request({
-        hostname: target.hostname,
-        ...(target.port === '' ? {} : { port: Number(target.port) }),
-        path: target.pathname + target.search,
-        method: 'GET',
-        family: 4,
-        timeout: timeoutMs,
-        headers: {
-          authorization: 'Bearer ' + key,
-          'user-agent': 'dsh-nuaa-gateway-quota',
-        },
-      }, (response) => {
-        let body = '';
-        let bytes = 0;
-        response.setEncoding('utf8');
-        response.on('data', (chunk) => {
-          bytes += Buffer.byteLength(chunk);
-          if (bytes > MAX_ACCOUNT_BODY_BYTES) {
-            response.destroy();
-            finish({ ok: false, error: 'RESPONSE_TOO_LARGE' });
-            return;
-          }
-          body += chunk;
-        });
-        response.on('error', () => finish({ ok: false, error: 'RESPONSE_ERROR' }));
-        response.on('aborted', () => finish({ ok: false, error: 'RESPONSE_ABORTED' }));
-        response.on('end', () => {
-          if (settled) return;
-          if (response.statusCode !== 200) {
-            finish({ ok: false, error: 'HTTP ' + String(response.statusCode), status: response.statusCode });
-            return;
-          }
-          try {
-            finish({ ok: true, account: JSON.parse(body) });
-          } catch (error) {
-            finish({ ok: false, error: 'BAD_JSON' });
-          }
-        });
-      });
-    } catch (error) {
-      finish({ ok: false, error: error instanceof Error ? (error.code ?? error.message) : String(error) });
-      return;
-    }
-    request.on('timeout', () => {
-      request.destroy();
-      finish({ ok: false, error: 'TIMEOUT' });
-    });
-    request.on('error', (error) => {
-      finish({ ok: false, error: error instanceof Error ? (error.code ?? error.message) : String(error) });
-    });
-    request.end();
+  const result = await requestGatewayJson({
+    url: target,
+    method: 'GET',
+    headers: {
+      authorization: 'Bearer ' + key,
+      accept: 'application/json',
+      'user-agent': 'dsh-nuaa-gateway-quota',
+    },
+    timeoutMs,
+    maxBytes,
+    signal: deps.signal,
+    secrets: [key],
   });
+  if (result.ok === true) return { ok: true, account: result.json };
+  if (result.kind === 'http') return { ok: false, error: 'HTTP ' + String(result.status), status: result.status };
+  if (result.kind === 'too_large') return { ok: false, error: result.error, limit: result.limit };
+  return { ok: false, error: typeof result.error === 'string' ? result.error : 'NETWORK' };
 }
 
 /** 16804 -> 16,804 without pulling in Intl surprises for a plain number. */

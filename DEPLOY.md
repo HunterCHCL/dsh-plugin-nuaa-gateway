@@ -17,11 +17,11 @@
 |---|---|
 | `llm-pi-ai` → `providers.nuaa` | `baseURL=https://token.nuaa.edu.cn/v1`，`apiKeyEnv: NUAA_GATEWAY_KEY`，`compat.thinkingFormat: deepseek`，`compat.maxTokensField: max_completion_tokens` |
 | 模型目录 | **19 个 NUAA 模型**（DeepSeek 5、GLM 4、Kimi 3、MiniMax 2、MiMo 2、混元 1、StepFun 2）；`deepseek-flash`、`deepseek-v4-pro-0813`、`deepseek/deepseek-v4-pro-0813`、`deepseek/deepseek-v4.1-flash` 的 `contextWindow = 1024000`（目录标称，未逐模型实测），其它模型为 `min(目录 context_window, 272144)`；`maxTokens = min(目录 max_tokens, 131072)`；`input` 仅为 `[text]` 或 `[text, image]`；`reasoningEfforts` 7 档 |
-| 默认模型 | `deepseek-v4.1-flash`：`contextWindow: 272144`，`maxTokens: 131072`，`input: [text, image]`；新会话的 `agent-default-model` 也是 `nuaa / deepseek-v4.1-flash`（profile 自己的默认模型若最后应用会覆盖它） |
+| 默认模型 | `deepseek-flash`：`contextWindow: 1024000`，`maxTokens: 131072`，`input: [text, image]`；新会话的 `agent-default-model` 也是 `nuaa / deepseek-flash`；`deepseek-v4.1-flash` 仍作为 `contextWindow: 272144`、`maxTokens: 131072` 的可选模型保留（profile 自己的默认模型若最后应用会覆盖它） |
 | 推理默认 | `providers.nuaa.reasoning: high`；`off` 经 `thinking.type=disabled` 关闭思考，其余档位用 `thinking.type=enabled` + `reasoning_effort` |
 | `insert nuaa-gateway` | `config.apiKeyEnv: NUAA_GATEWAY_KEY`，可选 `easyConnectPath`、`usageStorePath`、`priceStorePath`、`priceScheduleStorePath`、`modelLockStorePath`（后两者默认写入 `<DSH_PROFILE_DIR>/nuaa-gateway-*.json`；`false` 关闭持久化） |
 
-限制说明：`deepseek-v4.1-flash` 实测网关把「输入 + max_tokens」合并限制在 **272144**。DSH 0.3.x 的压缩阈值按 `contextWindow` 计算：写 1,000,000 会让压缩约 80 万 token 才触发，而输入超过约 141072 就会被网关拒绝；默认 `deepseek-v4.1-flash` 写 272144 后阈值约 75536，可先压缩再请求。2026-12-14 按用户要求，`deepseek-flash`、`deepseek-v4-pro-0813`、`deepseek/deepseek-v4-pro-0813`、`deepseek/deepseek-v4.1-flash` 改为目录标称的 **1024000**；它们的网关实际合计硬顶尚未逐模型实测，`maxTokens` 仍封顶 131072。其它模型继续用 `min(目录 context_window, 272144)` 保守封顶；`kimi-k2.7-code-highspeed` 因目录标称 256000，取 256000。不要把默认模型改回目录里标称的 1,000,000。2026-12-25 起，`maxTokens`（含「拉取模型设置」写入值）还受 `GATEWAY_MAX_COMPLETION_TOKENS = 393216` 硬顶约束，profile 中已保存的超限值会在插件启动时自动钳制；网关部分路由的 `max_completion_tokens` 实际只接受 `[1, 393216]`。
+限制说明：`deepseek-v4.1-flash` 实测网关把「输入 + max_tokens」合并限制在 **272144**。DSH 0.3.x 的压缩阈值按 `contextWindow` 计算：写 1,000,000 会让压缩约 80 万 token 才触发，而输入超过约 141072 就会被网关拒绝；`deepseek-v4.1-flash` 写 272144 后阈值约 75536，可先压缩再请求；默认模型 `deepseek-flash` 使用目录标称的 1024000（尚未逐模型实测合计上限，如遇超限请按需调小）。2026-12-14 按用户要求，`deepseek-flash`、`deepseek-v4-pro-0813`、`deepseek/deepseek-v4-pro-0813`、`deepseek/deepseek-v4.1-flash` 改为目录标称的 **1024000**；它们的网关实际合计硬顶尚未逐模型实测，`maxTokens` 仍封顶 131072。其它模型继续用 `min(目录 context_window, 272144)` 保守封顶；`kimi-k2.7-code-highspeed` 因目录标称 256000，取 256000。不要把 `deepseek-v4.1-flash` 放宽到目录里标称的 1,000,000。2026-12-25 起，`maxTokens`（含「拉取模型设置」写入值）还受 `GATEWAY_MAX_COMPLETION_TOKENS = 393216` 硬顶约束，profile 中已保存的超限值会在插件启动时自动钳制；网关部分路由的 `max_completion_tokens` 实际只接受 `[1, 393216]`。
 
 补丁中还包含 `aliyun` provider 的一组模型（与 NUAA 路由无直接关系，但同属本 bundle 的补丁内容）。
 
@@ -137,7 +137,7 @@ DSH → 设置 → 插件 → 添加插件 → 选 `dsh-plugin-nuaa-gateway` 目
 | 模型选择器没有 NUAA / 默认仍是旧模型 | 检查插件启用、profile 自己的 `agent-default-model` 是否覆盖；必要时用 `nuaa_gateway_route` 的 `prefer` |
 | 401/403 | Key 未设、拼错或过期；环境变量方式需重启 |
 | 483 / 仅限校内访问 | 先看是否刚连 EasyConnect；看 `nuaa_campus_status` / `nuaa_campus_diag`；校外持续 483 需登录 VPN |
-| 长会话突然要回退/报 `CONTEXT_WINDOW_EXCEEDED` | 检查 `cordis.patch.yml` 的 nuaa 模型：默认 `deepseek-v4.1-flash` 仍应是 `contextWindow: 272144`、`maxTokens: 131072`；4 个 1.02M 例外（`deepseek-flash`、`deepseek-v4-pro-0813`、`deepseek/deepseek-v4-pro-0813`、`deepseek/deepseek-v4.1-flash`）为 `1024000 / 131072`，它们若报超限需重新核实实际硬顶；其它模型按 `min(目录...,272144)` 封顶，较小标称值沿用目录值。不要手改回 1M |
+| 长会话突然要回退/报 `CONTEXT_WINDOW_EXCEEDED` | 检查 `cordis.patch.yml` 的 nuaa 模型：默认 `deepseek-flash` 应为 `contextWindow: 1024000`、`maxTokens: 131072`；`deepseek-v4.1-flash` 应仍是 `contextWindow: 272144`、`maxTokens: 131072`；4 个 1.02M 例外（`deepseek-flash`、`deepseek-v4-pro-0813`、`deepseek/deepseek-v4-pro-0813`、`deepseek/deepseek-v4.1-flash`）为 `1024000 / 131072`，它们若报超限需重新核实实际硬顶；其它模型按 `min(目录...,272144)` 封顶，较小标称值沿用目录值。不要手改回 1M |
 | 模型选单里 NUAA 模型不全或没有 | 右键输入框下方的校园状态灯打开选择器，确认勾选并保存；至少留一个；看是否有 profile/用户层覆盖 `providers.nuaa.models` |
 | 没有看到思考档位 | 新会话/新模型选择后查看 DSH 模型选单的「推理等级」；当前 7 档且默认 High。`none`/`ultra` 是网关枚举，不是 DSH 档位 |
 | 模型设置里为什么没有「每个模型单独的默认思考档位」 | DSH 0.3.0-rc.2 的 llm-pi-ai model schema 只有 `contextWindow/maxTokens/input/reasoningEfforts/compat`，默认档位只有 provider 级 `reasoning`；本插件的设置对全部 NUAA 模型共用该值。会话显式档位和模型选单的「推理等级」仍可分别选择 |
