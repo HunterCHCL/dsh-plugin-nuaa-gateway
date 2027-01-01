@@ -1,7 +1,7 @@
 # NUAA 网关插件 · 代码审查与修复记录
 
 - 对象：`@local/dsh-nuaa-gateway`，审查基线 v2.7.5 → 修复后 **v2.8.0**
-- 对照环境：本机 DSH Desktop Runtime **0.3.0-rc.2**
+- 对照环境：本机 DSH Desktop Runtime **0.4.0-alpha.1**（2.18.0 兼容性核对）；历史 F-01～F-15 的 0.3.0-rc.2 核对记录保留在正文
 - 日期：2026-12-14
 - 配套文档：[ARCHITECTURE.md](./ARCHITECTURE.md)、[HANDOFF.md](./HANDOFF.md)、[WORKLOG.md](./WORKLOG.md)
 - 结论：**F-01～F-15 的主修复均已合入 2.8.0，并覆盖回归测试；独立只读复核发现的残余（工具取消、ask 队首计时、多条 A 记录）已同版补修**（见 3.1）。**2.8.0 当时**离线测试 71 passed / 0 failed；2.9.0 后为 **79 passed / 0 failed**（见第 6 节）。本文件 F-01～F-15 部分保留 2.8.0 时点口径，未把 2.9.0 新功能当作新一轮审查。
@@ -320,3 +320,12 @@
 - **回归**：`models.mjs` 更新 apply 测试（`apply` 非 async、返回 `undefined`、apply 期间 `mutate` 0 次、延迟后修复一次并钳到 393216、`prepend` 保持），新增定时器取消测试与静态守卫（禁止 `async function apply`、`await repairNuaaModelMaxTokens`、`settings.mutate(`）；`npm test` → **149 passed / 0 failed**。
 - **真实宿主验证**：本机 DSH 0.3.0-rc.4 宿主进程 + profile 副本（未触碰真实用户配置）：约 2s 内 `ready`；延迟约 1s 后副本 `cordis.patch.yml` 的 `deepseek-flash.maxTokens` 由 `1023999` 变为 `393216`，进程保持正常。
 - **未验证**：真实 Electron 窗口点击与真实用户 profile（下次启动 DSH 时由延迟修复写入）；`SMOKE_LIVE=1` 整包；`../dist` 未重建（仍 2.12.0 产物）。
+
+## 21. 2.18.0 DSH 0.4.0-alpha.1 兼容性更新（2026-12-26）
+
+- **现象/根因**：本机 DSH Desktop Runtime 已是 0.4.0-alpha.1；profile 中 `@local/dsh-nuaa-gateway@2.17.2`（link 到本仓库）因 `engines.dsh: ^0.3.0-rc.2` 不匹配 prerelease 0.4.0，被 DSH 以 `incompatible-version` 整包跳过（`rows: []`），插件工具/回退/状态灯/模型菜单均未加载。不是运行期接口报错。
+- **升级指南核对**：已读安装包 `docs/upgrade-guide/README.md` 与 v0.3.0-rc.2→rc.3→rc.4→v0.4.0-alpha.1 指南；相关项：`cordis-event-options`（插件已用 `{ prepend: true }`，0.4 运行时接受）、`cordis-associate-colon`（无关联点号服务键）、`pi-ai 1.10/1.11 model catalog changes`（自定义 `nuaa`/`aliyun` provider 使用显式模型表；installed pi-ai 1.11.0；`dsh-llm-pi-ai.Config` 校验通过）、`compaction-basic` 保留/摘要变更（插件未配置 `compactionRetries`/`retain*`；阈值默认 0.8 / 65536 与 `CONTEXT_WINDOW_EXCEEDED`/`IMAGE_OFFLOAD_REQUIRED` 处理不变）。agent factory、`agent/request-finish`、auxiliary model、workspace environments、CUA、exec-host、subagent 等指南项不涉及本插件接口面。
+- **接口复核**：`llm/stream` waterfall 与 `GenerateOptions`/`StreamChunk`/`TokenUsage` 字段不变且自定义标记透传；`tools.register` 契约不变，5 个工具的 `parameters`/`output.schema` 均通过 `assertObjectJsonSchema`；`settings.describe/mutate` 与 volatile 路径、`connection.fetch.register` owner-only exact route、`sessionController.selectModel`/`agentDefaultModel`/`credentials.resolve`、`dsh-llm-deepseek/src/serialize.ts:151` 的 `options.system` 合并、Client slot 与 `window.__ModuleLoader__.load` 格式均兼容。无需改 Host/Client 运行逻辑。
+- **实现**：`package.json` 版本 → `2.18.0`；`engines.dsh` → `^0.3.0-rc.2 || ^0.4.0-alpha.1`（保留 0.3.x，新增已验证的 0.4.0-alpha.1+）；`dsh.client.inject` 补 `@deepseek-ai/dsh-client-ui-conversation`；`src/client/model-picker.cjs` 设置页提示去掉硬编码 `0.3.0-rc.2` 并重建 `client.js`（237,196 bytes / 4318 行）；同步注释、`test/cases/build.mjs`/`models.mjs` 与文档。
+- **验证**：`npm run build:client`、`node --check client.js`、`npm test` → **149 passed / 0 failed**（默认离线，数量不变）；DSH 0.4 semver 实测新范围接受 0.3.0-rc.2/rc.4 与 0.4.0-alpha.1+，拒绝 0.4.0-alpha.0 与 0.5.0-alpha.1；5 工具 schema 与 `cordis.patch.yml` 通过 DSH 0.4 对应校验；运行中 DSH 0.4.0-alpha.1：`list_bundles` 显示 2.18.0 且无 `incompatible-version`，`set_bundle` 返回 `applied`，`list_plugins` 的 `include:nuaa-gateway` 为 `active`（total 269），`cordis_inspect` Host `Tool.listTools` 含 5 个 `nuaa_*` 工具，Client `Slots.listSubTree` 显示 `shell.overlay` 的 `nuaa-fallback-ask`/`nuaa-model-picker` 与 `conversation.input.left` 的 `nuaa-campus` 为 active。
+- **未验证**：真实浏览器视觉/焦点/IME/多标签页；真实模型请求/`SMOKE_LIVE=1`/`/v1/me`；运行中 settings 页保存；0.3.0-rc.2/rc.4 宿主本轮未重跑；`../dist` 未重建（仍 2.12.0 产物）；不支持 0.4.0-alpha.0。

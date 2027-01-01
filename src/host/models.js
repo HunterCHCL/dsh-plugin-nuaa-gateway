@@ -5,7 +5,7 @@ import {
 } from './constants.js';
 import { publicNuaaPricing } from './pricing.js';
 
-/** The levels DSH 0.3.0-rc.2 understands, mapped to what the NUAA gateway accepts. */
+/** The seven levels DSH understands (0.3.0-rc.2 and 0.4.0-alpha.1), mapped to what the NUAA gateway accepts. */
 export const NUAA_REASONING_EFFORTS = Object.freeze({
   off: null,
   minimal: 'minimal',

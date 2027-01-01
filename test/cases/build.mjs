@@ -14,7 +14,12 @@ export async function run({ check, equal, assert, root }) {
     equal(pkg.dsh.client.immediately, true);
     equal(pkg.scripts.test, 'node test/smoke.mjs');
     equal(pkg.scripts.build, 'node scripts/build.mjs');
-    equal(pkg.engines.dsh, '^0.3.0-rc.2');
+    equal(pkg.engines.dsh, '^0.3.0-rc.2 || ^0.4.0-alpha.1');
+    assert(Array.isArray(pkg.dsh.client.inject), 'dsh.client.inject 应为数组');
+    assert(pkg.dsh.client.inject.includes('@deepseek-ai/dsh-client-ui-layout'),
+      'dsh.client.inject 缺少 @deepseek-ai/dsh-client-ui-layout');
+    assert(pkg.dsh.client.inject.includes('@deepseek-ai/dsh-client-ui-conversation'),
+      'dsh.client.inject 缺少 @deepseek-ai/dsh-client-ui-conversation');
     assert(pkg.files.includes('src'), '分发的源码模块应在 files 里');
     assert(pkg.files.includes('test'), '测试应在 files 里');
     equal(typeof pkg.version, 'string');

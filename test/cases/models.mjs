@@ -45,7 +45,7 @@ function baseProfile() {
   };
 }
 
-/** A small in-memory SettingsForms fixture with the same shape as DSH 0.3.0-rc.2. */
+/** A small in-memory SettingsForms fixture with the same shape as DSH 0.3.0-rc.2 / 0.4.0-alpha.1. */
 function makeSettingsFixture(options = {}) {
   const ns = options.ns || 'llm-pi-ai';
   const settingsPath = options.settingsPath === undefined ? ['providers', 'nuaa'] : options.settingsPath;

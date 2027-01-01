@@ -2,6 +2,21 @@
 
 本插件是「南航网关」的 DSH bundle：19 个 NUAA 模型 + 思考档位 + 询问式回退 + 模型可见性选择器 + 五个诊断/校园工具 + 输入框状态灯。
 
+## 2.18.0 (2026-12-26)
+
+### 兼容性
+
+- **支持 DSH 0.4.0-alpha.1（同时保留 0.3.x）**：本机 DSH Desktop Runtime 已升级到 `0.4.0-alpha.1`，插件 2.17.2 因 `engines.dsh: ^0.3.0-rc.2` 被 DSH 以 `incompatible-version` 整包跳过。现将 `engines.dsh` 扩展为 `^0.3.0-rc.2 || ^0.4.0-alpha.1`（DSH 使用 npm semver + `includePrerelease: true`；下界为已实机验证的 0.4.0-alpha.1，不支持更早的 0.4.0-alpha.0 与 0.5.x）。
+- **升级指南与接口核对**：逐项核对 DSH v0.3.0-rc.2 → rc.3 → rc.4 → v0.4.0-alpha.1 升级指南与本插件接口面：`cordis-event-options`（已用 `{ prepend: true }`）、`cordis-associate-colon`（无关联点号服务键）、`pi-ai 1.10/1.11` 目录变更（自定义 `nuaa`/`aliyun` provider 使用显式模型表；`cordis.patch.yml` 通过 DSH 0.4 `dsh-llm-pi-ai.Config` 校验）、`compaction-basic` 变更（未配置相关键；默认阈值 0.8 / 65536 与自愈 code 不变）；`llm/stream`、`GenerateOptions`/`StreamChunk`/`TokenUsage`、`tools.register` 与 `assertObjectJsonSchema` 子集（5 个工具 schema 全部通过）、`settings.describe/mutate` 与 volatile 路径、`connection.fetch.register` owner-only 路由、`sessionController.selectModel`/`agentDefaultModel`/`credentials.resolve`、`dsh-llm-deepseek` 的 `options.system` 合并、Client slot/模块加载格式均保持兼容；无需改 Host/Client 运行逻辑。
+- **清单与文案**：`dsh.client.inject` 补 `@deepseek-ai/dsh-client-ui-conversation`（插件同时注册该包声明的 `conversation.input.left` slot）；`src/client/model-picker.cjs` 设置页 provider 级默认思考档位提示去掉 `0.3.0-rc.2` 硬编码并重新生成 `client.js`（237,196 bytes / 4318 行）；同步 `src/host/models.js`/`cordis.patch.yml`/测试注释与当前版本文档。
+- **边界**：不改变 19 模型目录/容量/7 档思考配置、8 条 owner-only 路由、5 个工具 schema、本地存储格式与启动期禁写设置等既有不变量；不因 pi-ai 内置目录变化改动本插件模型表。
+
+### 测试与验证
+
+- 离线：`npm run build:client`、`node --check client.js`、`npm test` → **149 passed / 0 failed**；`test/cases/build.mjs` 更新 `engines.dsh` 断言并新增 `dsh.client.inject` 两个包的断言。
+- 实机（运行中的 DSH 0.4.0-alpha.1）：`plugin_manager list_bundles` 显示 `@local/dsh-nuaa-gateway@2.18.0` 且不再报 `incompatible-version`；`set_bundle` → `application: "applied"`；`list_plugins` 中 `include:nuaa-gateway` 为 `active`（total 269）；`cordis_inspect` Host `Tool.listTools` 含 5 个 `nuaa_*` 工具，Client `Slots.listSubTree` 显示 `nuaa-fallback-ask`/`nuaa-model-picker`（`shell.overlay`）与 `nuaa-campus`（`conversation.input.left`）为 active。
+- 未验证：真实浏览器视觉/焦点/IME/多标签页；真实模型请求/`SMOKE_LIVE=1`/真实 `/v1/me`；运行中 settings 页保存；0.3.0-rc.2/rc.4 宿主本轮未重跑；`../dist` 未重建（仍 2.12.0 产物）；DSH 0.4.0-alpha.0 不支持。
+
 ## 2.17.2 (2026-12-26)
 
 ### 修复

@@ -103,7 +103,7 @@
 - `thinking.type` 接受 `enabled` / `disabled`（之前也实测过 `thinking.type=enabled/disabled` 均 200）。
 - `thinking.type=disabled` 在 `deepseek-v4.1-flash` 上三次请求 `reasoning_tokens=0`；不传任何思考参数时（baseline）也会 reasoning（鸡兔同笼题三次均值 63.0）；`thinking.enabled` 均值 54.7；DSH 形状（thinking enabled + reasoning_effort low/medium/high）均值 54.7 / 58.0 / 63.3，**区间重叠，3 次/组不足以确认档位单调**。
 - `temperature`、`top_p` 曾被接口接受（HTTP 200），**是否真的生效未验证**；DSH `llm-pi-ai` 配置没有这两个字段，只有 `contextWindow`、`maxTokens`、`input`、`reasoningEfforts`、`compat` 等。
-- 当前 DSH 插件：19 个模型均有 7 档 `reasoningEfforts`（`off/minimal/low/medium/high/xhigh/max`），`off: null` 发 `thinking.type=disabled`，provider 默认 `reasoning: high`；DSH 0.3.0-rc.2 的 schema 不识别 `none`/`ultra`，所以没暴露。详见 `AGENTS.md` 第 13 条与 `cordis.patch.yml`。
+- 当前 DSH 插件：19 个模型均有 7 档 `reasoningEfforts`（`off/minimal/low/medium/high/xhigh/max`），`off: null` 发 `thinking.type=disabled`，provider 默认 `reasoning: high`；DSH 当前 schema（0.3.0-rc.2 与 0.4.0-alpha.1 一致）不识别 `none`/`ultra`，所以没暴露。详见 `AGENTS.md` 第 13 条与 `cordis.patch.yml`。
 - 注意：`HTTP 200` 只能证明接口接受字段，不能证明档位生效；`reasoning_effort` 在其它 18 个模型上的完整档位行为未逐项验证（只发过 high 的小请求，19/19 200 且有 reasoning_tokens）。
 
 ## 4. 模型指纹 / 请求路由（仅供参考，不作身份证明）

@@ -1,11 +1,11 @@
 # NUAA 网关插件 · 架构与技术细节
 
-- 对象：`@local/dsh-nuaa-gateway` v2.17.2
-- 对照环境：本机 DSH Desktop Runtime **0.3.0-rc.4**（2.17.2 启动修复与宿主 `ready` 验证）；接口契约按 **0.3.0-rc.2** 核对（安装包 `D:/CODING/DeepSeek Harness/resources/app.asar/dsh`）
+- 对象：`@local/dsh-nuaa-gateway` v2.18.0
+- 对照环境：本机 DSH Desktop Runtime **0.4.0-alpha.1**（2.18.0 兼容性核对与 linked bundle 实机加载验证；0.3.0-rc.4 上的 2.17.2 启动修复验证保留）；接口契约按 **0.4.0-alpha.1** 安装包核对并保留 **0.3.0-rc.2** 兼容范围（安装包 `D:/CODING/DeepSeek Harness/resources/app.asar/dsh`）
 - 更新日期：2026-12-26
 - 相关文档：[CODE-REVIEW.md](./CODE-REVIEW.md)（F-01～F-15 修复记录）、[HANDOFF.md](./HANDOFF.md)（当前状态/下一步）、[WORKLOG.md](./WORKLOG.md)、[AGENTS.md](../AGENTS.md)
 
-> 验证边界：本文基于完整静态阅读 + DSH 0.3.0-rc.2 安装包源码对照 + 离线测试（`npm test`，149 项）与本地 127.0.0.1 额度/网关目录测试。2.16.0～2.16.3 的网关拉取、动态新模型、名称更新与设置锁用 127.0.0.1 假 `/v1/models`、临时目录锁文件、fixtures 与 hooks 桩渲染验证；另用本机已存 Key 对真实 `/v1/models` 做了一次只读拉取（200，19 个模型，嵌套 `model_info` 解析成功，未打印 Key；本次无新增模型），**没有在运行中的 DSH/浏览器里点过拉取/锁保存**。2.17.1 的 `393216` 硬顶与超限钳制用离线 fixtures、直连网关小请求与用户真实会话报错定位验证；2.17.2 将启动修复改为 `apply` 返回后的延迟定时器（修复了 `apply` 内 `await settings.mutate` 与 DSH HMR 启动锁死锁导致桌面端无窗口的问题），并用真实 DSH 0.3.0-rc.4 宿主进程 + profile 副本验证：约 2s 内 `ready`，约 1s 后延迟修复把副本配置中的 `1023999` 钳为 `393216`；**未在真实 Electron 窗口/真实用户 profile 上点击验证**。2026-12-14 用真实 Key 拉过 `/v1/models`（19 个）并对每个模型发过一条高思考等级的小请求（19/19 HTTP 200、均有 reasoning_tokens）；本地价格快照的 19 项 base tiers 已再次和实时 `pricing_profile` 逐字段比对一致。2.14.0 的本地用量观测/单价推断只用合成观测与 127.0.0.1 假 `/v1/me` 验证，**没有用真实 Key 观察真实扣费下的推断结果**。2.15.0 新增的本地价格表、2.17.0 新增的自定义高峰时段规则与编辑页只用离线 Host/Client/路由/临时文件往返与 hooks 桩渲染验证，**没有在真实浏览器或真实 DSH profile 上验证编辑交互、钟表弹层视觉/焦点与 `priceScheduleStorePath` 持久化**。`client.mjs` 有无 DOM 的 React hooks 桩渲染测试；**没有**在真实浏览器里做视觉/焦点验收、没有在真实 DSH 设置服务上执行模型设置保存、没有跑完整 `/v1/me` live 测试。详见 HANDOFF。
+> 验证边界：本文基于完整静态阅读 + DSH 0.3.0-rc.2 与 0.4.0-alpha.1 安装包源码对照 + 离线测试（`npm test`，149 项）与本地 127.0.0.1 额度/网关目录测试。2.16.0～2.16.3 的网关拉取、动态新模型、名称更新与设置锁用 127.0.0.1 假 `/v1/models`、临时目录锁文件、fixtures 与 hooks 桩渲染验证；另用本机已存 Key 对真实 `/v1/models` 做了一次只读拉取（200，19 个模型，嵌套 `model_info` 解析成功，未打印 Key；本次无新增模型），**没有在运行中的 DSH/浏览器里点过拉取/锁保存**。2.17.1 的 `393216` 硬顶与超限钳制用离线 fixtures、直连网关小请求与用户真实会话报错定位验证；2.17.2 将启动修复改为 `apply` 返回后的延迟定时器（修复了 `apply` 内 `await settings.mutate` 与 DSH HMR 启动锁死锁导致桌面端无窗口的问题），并用真实 DSH 0.3.0-rc.4 宿主进程 + profile 副本验证：约 2s 内 `ready`，约 1s 后延迟修复把副本配置中的 `1023999` 钳为 `393216`；**未在真实 Electron 窗口/真实用户 profile 上点击验证**。2026-12-14 用真实 Key 拉过 `/v1/models`（19 个）并对每个模型发过一条高思考等级的小请求（19/19 HTTP 200、均有 reasoning_tokens）；本地价格快照的 19 项 base tiers 已再次和实时 `pricing_profile` 逐字段比对一致。2.14.0 的本地用量观测/单价推断只用合成观测与 127.0.0.1 假 `/v1/me` 验证，**没有用真实 Key 观察真实扣费下的推断结果**。2.15.0 新增的本地价格表、2.17.0 新增的自定义高峰时段规则与编辑页只用离线 Host/Client/路由/临时文件往返与 hooks 桩渲染验证，**没有在真实浏览器或真实 DSH profile 上验证编辑交互、钟表弹层视觉/焦点与 `priceScheduleStorePath` 持久化**。`client.mjs` 有无 DOM 的 React hooks 桩渲染测试；**没有**在真实浏览器里做视觉/焦点验收、没有在真实 DSH 设置服务上执行模型设置保存、没有跑完整 `/v1/me` live 测试。2.18.0 按 0.4.0-alpha.1 升级指南与源码逐项核对兼容性，5 个工具 schema 与 `cordis.patch.yml` 通过 DSH 0.4 对应 schema/校验；在运行中的 DSH 0.4.0-alpha.1 上 `include:nuaa-gateway` 为 `active`，5 个 `nuaa_*` 工具与 3 个 Client slot（`nuaa-fallback-ask`/`nuaa-model-picker`/`nuaa-campus`）已注册，**未做真实浏览器视觉/交互手测**。详见 HANDOFF。
 
 ## 1. 一句话概括
 
@@ -91,7 +91,7 @@ DSH Web Client（client.js ← src/client/*.cjs 的生成物）
 | `src/client/model-styles.cjs` | 220 | 用 DSH `--dsw-*` 令牌的弹窗 CSS（标签、推断图/表、可编辑价格表、设置网格、时段编辑页/钟表弹层、拉取提示/标记/锁按钮） |
 | `src/client/model-picker.cjs` | 1973 | 三标签模型弹窗（选择/计价/设置 + 计价页的高峰时段独立编辑页，含拉取模型/拉取模型设置、逐模型设置锁、本地用量图表、时段推断表与可编辑记录价格表）、shell.overlay 挂载 |
 | `src/client/plugin.cjs` | 34 | `buildClientPlugin`：三个 slot 注册 |
-| `client.js` | 4113 | 由 `scripts/build-client.mjs` 生成的客户端 bundle（2.17.2 仍为 237,201 bytes）；**不要手改** |
+| `client.js` | 4318 | 由 `scripts/build-client.mjs` 生成的客户端 bundle（2.18.0 重新生成，237,196 bytes）；**不要手改** |
 | `scripts/build-client.mjs` | — | 零依赖 Client 打包器；导出 `renderClientBundle(root)` |
 | `scripts/build.mjs` | — | 构建前生成 client.js，复制 `files` 到 `../dist/<artifact.dir>`，打 zip |
 | `cordis.patch.yml` | — | nuaa（19 模型 + 7 档推理）/aliyun provider、默认模型、插件行 |
@@ -115,7 +115,7 @@ DSH Web Client（client.js ← src/client/*.cjs 的生成物）
 | `reasoning` | 初始 **`high`**（provider 默认推理等级，可在三标签「模型设置」中改为七档之一；每会话显式选择会覆盖它） |
 | `models` | **19 项**：DeepSeek 5（含两个 `deepseek/` 前缀别名）、GLM 4、Kimi 3、MiniMax 2、MiMo 2、混元 1、StepFun 2；`id`/`name` 唯一，默认模型 `deepseek-v4.1-flash` 排第一 |
 | 每项容量 | 4 个 1.02M 例外（见下）`contextWindow = 1024000`；其它模型 `contextWindow = min(目录 context_window, 272144)`；`maxTokens = min(目录 max_tokens, 131072)` |
-| 每项模态 | `input: [text]` 或 `[text, image]`；DSH 0.3.0-rc.2 的 `llm-pi-ai` 只接受 text/image，音频/视频/文件模态不写入 |
+| 每项模态 | `input: [text]` 或 `[text, image]`；DSH 0.3.0-rc.2 与 0.4.0-alpha.1 的 `llm-pi-ai` 只接受 text/image，音频/视频/文件模态不写入 |
 | 每项推理 | `reasoningEfforts: { off: null, minimal: minimal, low: low, medium: medium, high: high, xhigh: xhigh, max: max }` |
 
 **为什么用 272144 / 131072 封顶**：`deepseek-v4.1-flash` 实测网关把「输入 tokens + max_tokens」合并限制在 **272144**。DSH 0.3.x 的 `dsh-compaction-basic` 用 `W=contextWindow`、`O=请求预留输出（默认 131072）`、`B=headroomTokens（默认 65536）` 计算 `threshold = floor(min(0.8W, W-O-B))`。默认模型写 1,000,000 会得到 800,000 的压缩阈值，而输入约超过 141072 就会被网关拒绝；写 272144 得到 75,536，会在拒绝前主动压缩。
@@ -126,7 +126,7 @@ DSH Web Client（client.js ← src/client/*.cjs 的生成物）
 
 **maxTokens 硬顶与自动修复（2026-12-25）**：网关某些工具请求/路由只接受 `max_completion_tokens` 在 `[1, 393216]`；实测 `nuaa/deepseek-flash` 在 profile 中保存 `maxTokens: 1023999` 时会出现 `INVALID_REQUEST 400 ... Range of max_completion_tokens should be [1, 393216]`。`constants.js` 新增 `GATEWAY_MAX_COMPLETION_TOKENS = 393216`：`NUAA_MODEL_LIMITS`、网关目录 overlay 的 `limits`、后端校验、Client 校验与「拉取模型设置」都取标称值和该硬顶的较小值；插件启动时通过 `repairNuaaModelMaxTokens` 用 `settings.mutate` 把 profile 中已保存的超限 `maxTokens` 钳制到 `min(393216, contextWindow - 1)`（保留其它字段，带 revision，冲突/只读不写）。`llm/stream` 监听器还以前置方式对仍未修复的超限 `maxTokens` 做一次运行时副本钳制（递归进入 waterfall 带 `__nuaaClamped` 标记，不修改 DSH 冻结的原始请求）。默认目录的 `maxTokens` 仍为 131072，不因硬顶放宽。
 
-**思考档位到网关的映射**：DSH 0.3.0-rc.2 的 `THINKING_LEVELS` 只有 `off/minimal/low/medium/high/xhigh/max`。pi-ai 的 `thinkingFormat: deepseek` 在 `off` 时发送 `thinking.type=disabled`；选择其它档位时发送 `thinking.type=enabled` + `reasoning_effort=<该档位 wire 值>`。网关接受 `none`/`ultra`，但 DSH 没有对应键，未暴露；`none` 的关闭语义由 `off` 的 disabled 代替。HTTP 200 只能证明接口接受字段，不能证明各档位的强弱/顺序。
+**思考档位到网关的映射**：DSH 0.3.0-rc.2 与 0.4.0-alpha.1 的 `THINKING_LEVELS` 只有 `off/minimal/low/medium/high/xhigh/max`。pi-ai 的 `thinkingFormat: deepseek` 在 `off` 时发送 `thinking.type=disabled`；选择其它档位时发送 `thinking.type=enabled` + `reasoning_effort=<该档位 wire 值>`。网关接受 `none`/`ultra`，但 DSH 没有对应键，未暴露；`none` 的关闭语义由 `off` 的 disabled 代替。HTTP 200 只能证明接口接受字段，不能证明各档位的强弱/顺序。
 
 同一个 `providers` 里还有 `aliyun`（14 个百炼模型）。与 NUAA 无直接关系，但属于本 bundle 补丁会实际注册的内容。
 
@@ -151,7 +151,7 @@ DSH Web Client（client.js ← src/client/*.cjs 的生成物）
 - `NUAA_MODEL_LIMITS`：每模型 `{ contextWindowMax, maxTokensMax }`，来自目录标称值、1,024,000 总上限与 `GATEWAY_MAX_COMPLETION_TOKENS`（393216）的较小值；供 UI/后端校验，不改默认目录。`publicNuaaModels()` 给公开目录项附 `limits`。`repairNuaaModelMaxTokens(ctx)` 在 `plugin.apply` 时修复已保存的超限 `maxTokens`，`clampNuaaRequestMaxTokens(options)` 供 `llm/stream` 对未修复请求做运行时钳制。
 - `readNuaaModelState(ctx, catalog?)` → `{ ok, provider, models, enabled, revision, writable, reasoning, settings, pricing }`（路由响应另带 `locks`）。无 catalog 时 `models` 为 19 项规范目录；有 catalog 时为内置 19 + 运行期网关新增模型（含 `source/gateway/gatewayMissing/limits`）。`enabled` 是当前 `providers.nuaa.models` 中出现的模型 id（目录顺序）；`settings` 对目录中每个模型给出当前有效 `{contextWindow,maxTokens}`（已接入取条目实际值，缺失/非法时退回目录默认）；`reasoning` 读取 provider 的 `reasoning`，缺省时按 pi-ai 对支持 `off` 模型的行为报告 `off`；`pricing` 是 detached 本地快照。
 - `saveNuaaModelState(ctx, {enabled, reasoning?, settings?}, expectedRevision, catalog?)`：校验非空、无重复、全为内置或当前 catalog 中已发现的新 id；`reasoning` 若提供必须是七档之一；`settings` 是可选的部分映射，只可指向已接入的规范模型，字段只允许 `contextWindow/maxTokens`，须为不小于 1 的安全整数且不超模型 `limits`，同时必须满足 `maxTokens < contextWindow`。非法返回 `INVALID_SETTINGS / UNKNOWN_MODEL / MODEL_NOT_ENABLED / INVALID_CONTEXT_WINDOW / INVALID_MAX_TOKENS / CONTEXT_WINDOW_TOO_LARGE / MAX_TOKENS_TOO_LARGE / MAX_TOKENS_EXCEEDS_CONTEXT / INVALID_REASONING`。
-- 保存流程：读取 settings descriptor；若 revision 不一致返回 `{ok:false,error:"STALE",...当前状态}`；`composeModels` 生成新的 models 数组；`settings.mutate(ns, ops, revision)` 一次提交 `[...path,"models"]=nextModels` 与（若提供）`[...path,"reasoning"]=reasoning` 两条 op，然后重新读状态返回 `saved`。已核对 DSH 0.3.0-rc.2 的 `mutate` 原生按顺序执行多个 path op、共享同一个 revision 校验。
+- 保存流程：读取 settings descriptor；若 revision 不一致返回 `{ok:false,error:"STALE",...当前状态}`；`composeModels` 生成新的 models 数组；`settings.mutate(ns, ops, revision)` 一次提交 `[...path,"models"]=nextModels` 与（若提供）`[...path,"reasoning"]=reasoning` 两条 op，然后重新读状态返回 `saved`。已核对 DSH 0.3.0-rc.2 与 0.4.0-alpha.1 的 `mutate` 原生按顺序执行多个 path op、共享同一个 revision 校验。
 - `saveNuaaModelSelection(ctx, enabled, expectedRevision)` 保留为 selection-only 兼容 wrapper（调用 `saveNuaaModelState({enabled})`）。只传 `enabled` 时仍只产生一条 models op。
 - 位置解析：优先 `ctx.llm.listConfigurableProviders()` 找到 `provider === "nuaa"` 的 `settingsNs` / `settingsPath`（对 provider-row 条目 path 为 `[]`），再 `ctx.get("settings").describe()` 取对应 descriptor；找不到目录时回退扫描各 descriptor 的 `value.providers.nuaa`。
 - `composeModels`：**已勾选的模型**优先沿用当前条目（保留 `compat/input/reasoningEfforts...` 等用户修改过的字段），缺失的规范字段由 `nuaaModelConfig` 补齐；若本次已从网关拉取（目录条目带 `gateway` 元数据），保存时用网关 `display_name`（去重后的有效名称）覆盖该模型的 `name`；若设置映射给出容量字段则覆盖该模型的 `contextWindow`/`maxTokens`；**非规范的自定义模型**（用户自己在 Models 设置里加的）原样保留；未勾选的目录模型不写入。禁用后再启用仍会恢复目录默认配置（此前对隐藏模型的手工容量调整不会保留）。网关新增模型写入的字段仍只有 DSH schema 的 `id/name/contextWindow/maxTokens/input/reasoningEfforts`。
@@ -249,7 +249,7 @@ DSH Web Client（client.js ← src/client/*.cjs 的生成物）
 - `source` 变 `{kind, provider?, model?}`（保留 provider/model，**删除 replayState**；不塞回 replay 元数据）；
 - 计算存活 `tool-call` id 集合，剔除 `toolCallId` 不在集合中的 `tool` 消息（防孤儿 tool result）；
 - `toolHistory: undefined`（让 adapter 从清洗后的消息自行派生）；
-- `system`：原 `options.system`（若有）后追加 `switchNotice(detail)`。DSH `agent-loop` 的普通请求通常不设 `options.system`（系统提示是首条 `role:'system'` 消息），但 DeepSeek 官方 adapter 的 `serialize.ts:151` 会把 `options.system` 与历史 system 拼接，因此回退模型能看到切换通知（已在 DSH 0.3.0-rc.2 源码核对，注意仍依赖该 adapter 行为）。
+- `system`：原 `options.system`（若有）后追加 `switchNotice(detail)`。DSH `agent-loop` 的普通请求通常不设 `options.system`（系统提示是首条 `role:'system'` 消息），但 DeepSeek 官方 adapter 的 `serialize.ts:151` 会把 `options.system` 与历史 system 拼接，因此回退模型能看到切换通知（已在 DSH 0.3.0-rc.2 与 0.4.0-alpha.1 源码核对，注意仍依赖该 adapter 行为）。
 - `textOnlyMessages`：丢弃所有 assistant，把工具文本折叠为 `role:'user'` + `[tool result]` 前缀；是历史拒绝后的最后手段。
 
 ## 5. HTTP 路由与多 ask 协议
@@ -367,7 +367,7 @@ DSH 的 Client 模块系统要求每个包一个 `client.js` 入口；因此源�
   - 「已记录的价格」表：可新增/删除记录，编辑模型 select、时段、时段说明、未缓存输入/缓存读取/缓存写入/输出（含思考）四项单价（留空表示未记录）与备注；行内校验错误；「保存价格表」整表 POST，非法时禁用；显示已记录条数、本地文件持久化/仅本次 DSH 运行内保存、最后保存时间、存储错误与成功提示。
   - 最下方保留只读「基准价快照（只读参考）」表（19 项 + deepseek-v4.1-flash 高峰时段说明）；原本地费用试算已删除。记录表与快照不发外网请求，不清空模型选择草稿。
   - 高峰时段编辑页：进入计价页时额外读取 `GET /api/nuaa-gateway/schedules`（失败显示行内错误与重试）；顶部所选模型时段按钮与基准价快照每行时段文字都可打开**独立编辑页**（隐藏三标签与主保存按钮，保留弹窗头部）。页面有返回按钮、模型名/id、当前规则、说明文字、高峰倍率输入、周一至周日切换按钮（`aria-pressed`）、每个已选星期的时段面板（每天可增删多个 `开始–结束` 时段，起点/终点为钟表触发器；支持复制该天到其他已选星期、删除、`+ 添加时段`）、实时生效预览与行内错误。点击钟表触发打开页内固定弹层：开始/结束时间在 24 小时制钟面上分两步选小时与分钟（12 小时表盘 + 上午/下午切换，分钟表盘 5 分钟刻度 + 数字输入，结束额外有 `24:00（当天结束）` 快捷按钮）；确定后回写，取消/Escape 不改值并恢复焦点。未选任何星期保存为无高峰规则；选中的星期无时段/时间不完整/重叠/倍率 ≤1 时禁止保存；`恢复默认时段` 标记提交 `schedule:null`；保存中禁用关闭、返回、切页、价格表与模型设置操作；保存成功返回计价页、更新本地调度簿、刷新用量并提示旧规则观测不再参与。编辑页标题聚焦，关闭/保存后焦点回到原入口。
-- 第 3 页「模型设置」：顶部 provider 级「默认思考档位」select（七档），下面按已接入模型列两列数字输入 `上下文长度` / `最大输出`、搜索、逐行「恢复默认」与页脚「恢复全部默认」。`validateSettingsDraft` 检查正整数、`limits`（目录标称值与已知识别硬顶的较小值）和 `maxTokens < contextWindow`；错误显示在行下并让保存禁用。只列已接入模型，未接入需回到第 1 页勾选。界面明确「DSH 0.3.0-rc.2 的默认档位是 provider 级、所有 NUAA 模型共用」；没有 per-model default effort。新增「拉取模型设置」按钮：先合并目录（不覆盖草稿），再用 `applyFetchedSettings` 把网关标称 `context_window/max_tokens` 填入已接入且未锁定的模型；未锁定草稿直接覆盖并提示；`max_tokens >= context_window` 钳制为 `context_window - 1`，再按模型 `limits.maxTokensMax`（含 393216 硬顶）钳制；缺失/无标称值跳过；提示计数与标称≠硬顶。
+- 第 3 页「模型设置」：顶部 provider 级「默认思考档位」select（七档），下面按已接入模型列两列数字输入 `上下文长度` / `最大输出`、搜索、逐行「恢复默认」与页脚「恢复全部默认」。`validateSettingsDraft` 检查正整数、`limits`（目录标称值与已知识别硬顶的较小值）和 `maxTokens < contextWindow`；错误显示在行下并让保存禁用。只列已接入模型，未接入需回到第 1 页勾选。界面明确「DSH 当前只提供 provider 级默认、所有 NUAA 模型共用」；没有 per-model default effort。新增「拉取模型设置」按钮：先合并目录（不覆盖草稿），再用 `applyFetchedSettings` 把网关标称 `context_window/max_tokens` 填入已接入且未锁定的模型；未锁定草稿直接覆盖并提示；`max_tokens >= context_window` 钳制为 `context_window - 1`，再按模型 `limits.maxTokensMax`（含 393216 硬顶）钳制；缺失/无标称值跳过；提示计数与标称≠硬顶。
 - 设置锁：每个已接入模型行有「锁定/已锁定」按钮（`aria-pressed`），调用 `POST /api/nuaa-gateway/models/locks` 整表保存；锁只阻止拉取设置/恢复全部默认/行内恢复默认的自动替换，手动输入仍可用；设置页显示已锁定数量、是否文件持久化与存储错误。
 - 共享保存：页脚在模型选择页是「全选 / 清空 / 已接入 x/y」，设置页是「恢复全部默认 / 已接入 x/y」，计价页是「价格表为本机记录 · 实际以 /v1/me 为准」；右侧始终「取消 / 保存」（保存中/价格表保存中/拉取中/锁写入中禁用）。价格表有独立的「保存价格表」按钮，不走模型 settings 保存。`canSave` 要求 phase=ready、writable、无进行中操作、`enabled.length>0` 且 `validation.ok`。保存调用 `writeModelConfig({enabled, reasoning, settings: validation.values}, revision)`，即一个 POST 同时提交可见性、默认档位与逐模型设置；成功发 `nuaa-gateway:models-changed` 后关闭；`STALE` 用响应里的最新状态重载（草稿重置）并提示；其它错误显示在弹窗内。`writable=false` 时编辑控件禁用并有只读提示。
 - 键盘/可访问性：`role="dialog"` + `aria-modal` + `aria-labelledby`；Escape 逐层处理（IME 组合输入中不处理；先关钟表选择器，再退出时段编辑页回计价，最后才关闭弹窗；保存中不可关闭）；Tab/Shift+Tab 在弹窗内所有可用 button/input/select 间循环（querySelector 过滤 disabled）；关闭/成功卸载后把焦点还给打开前的按钮；tab 支持方向/Home/End；checkbox/inputs/selects/星期/时段/钟表按钮有中文 aria-label；遮罩点击在编辑页只返回计价页、否则关闭弹窗（保存中除外）。
@@ -423,7 +423,7 @@ DSH 的 Client 模块系统要求每个包一个 `client.js` 入口；因此源�
 - 测试里不再使用 `js-yaml`，不存在“找不到依赖就跳过并算通过”；默认不访问真实外网（仅 127.0.0.1 本地 HTTP）。
 - `test/smoke.mjs` 在最后统一打印“通过 N 项，失败 M 项”，失败时设置 `process.exitCode=1`。
 
-## 11. 对照 DSH 0.3.0-rc.2 的接口契约（已核对）
+## 11. 对照 DSH 0.4.0-alpha.1 的接口契约（已核对；保留 0.3.0-rc.2 兼容）
 
 | 本插件用法 | DSH 来源 | 说明 |
 |---|---|---|
@@ -443,9 +443,21 @@ DSH 的 Client 模块系统要求每个包一个 `client.js` 入口；因此源�
 | `settings.describe()/mutate()` + `llm.listConfigurableProviders().settingsNs/settingsPath` | `dsh-settings/src/index.ts:304,370`、`dsh-api-settings-controller/src/models.ts:20`、`dsh-llm-pi-ai/src/index.ts:180-204` | 读取 nuaa provider 当前 models/reasoning；`mutate` 的 ops 数组在同一 revision 校验内顺序执行；本插件写 `['providers','nuaa','models']` 与可选 `['providers','nuaa','reasoning']`（或 provider-row 的空 path）；不 monkeypatch DSH 内部方法；**不得在 `plugin.apply()` 内等待写入**：`mutate → configEditor.edit → hmr.runExclusive`，启动期的 HMR 配置刷新操作正在等 `loader.await()`（即等 `apply` 返回），会死锁导致宿主永不 `ready`；启动修复改由 `scheduleNuaaModelMaxTokenRepair` 在 `apply` 返回后延迟执行 |
 | `reasoningEfforts` 与 provider `reasoning`；pi-ai `thinkingFormat: deepseek` | `dsh-llm-pi-ai/src/catalog.ts:76-87,820-891`、`src/adapter.ts:423-479`、pi-ai `api/openai-completions.js:622-633` | 7 档键为 DSH schema 允许的集合；`off`→`thinking.type=disabled`，其它→`enabled` + `reasoning_effort`；provider 初始 high，可经设置改为七档之一；`modelInfo.defaultEffort` 来自它的字段，schema 无 per-model reasoning 默认 |
 | 模型条目 schema（`id/name/contextWindow/maxTokens/input/reasoningEfforts/compat`） | `dsh-llm-pi-ai/src/config.ts:357-376` | 网关新增模型只写这些字段；DSH 没有设置锁字段，锁不能写进 `providers.nuaa.models`，改存 Host 可选 JSON 文件 |
-| `dsh-compaction-basic` 阈值公式 & `agent/request-error` 只处理 `CONTEXT_WINDOW_EXCEEDED` | `dsh-compaction-basic/src/config.ts:68-217`、`src/index.ts:240-282` | 插件透传该 code；contextWindow=272144 使阈值约 75536 |
+| `dsh-compaction-basic` 阈值公式与自愈 code（0.4 将 `agent/request-error` 替换为 `agent/request-finish`；插件不监听该事件） | `dsh-compaction-basic/src/config.ts`、`src/index.ts`；0.4 默认仍为 `thresholdRatio=0.8`、`headroomTokens=65536` | 插件透传 `CONTEXT_WINDOW_EXCEEDED`；contextWindow=272144 使阈值约 75536 |
 | `deepseek-official` adapter 合并 `options.system` 与历史 system | `dsh-llm-deepseek/src/serialize.ts:151` | 支持回退切换通知 |
-| `engines.dsh` SemVer | dsh-doc `references/dsh-version.md` | `^0.3.0-rc.2` 以运行版本 0.3.0-rc.2 为下界 |
+| `engines.dsh` SemVer | dsh-doc `references/dsh-version.md`、`dsh-app-boot/src/plugin-compatibility.ts` | `^0.3.0-rc.2 || ^0.4.0-alpha.1`，在 `semver.satisfies(..., { includePrerelease: true })` 下接受 0.3.x 与 0.4.0-alpha.1+，以 0.4.0-alpha.1 为已验证下界 |
+
+### 11.1 0.4.0-alpha.1 兼容性核对（2.18.0）
+
+- **运行版本与拒绝**：本机运行 DSH **0.4.0-alpha.1**；2.17.2 的 `engines.dsh: ^0.3.0-rc.2` 不匹配预发布 0.4.0，bundle 被以 `incompatible-version` 跳过（`rows: []`）。
+
+- **升级指南核对**（v0.3.0-rc.2 → rc.3 → rc.4 → v0.4.0-alpha.1）：与本插件相关的 `cordis-event-options`（已使用 `{ prepend: true }` 且 0.4 运行时接受）、`cordis-associate-colon`（无关联点号服务键）、`pi-ai 1.10/1.11 model catalog changes`（自定义 `nuaa`/`aliyun` provider 用显式模型表，installed pi-ai 1.11.0，`dsh-llm-pi-ai.Config` 校验通过）、`compaction-basic` 摘要/保留变更（插件未配置 `compactionRetries`/`retain*`；阈值默认与自愈 code 不变）已核对；agent factory / `agent/request-finish` / auxiliary model / workspace environments / CUA / exec-host / subagent 等指南项不涉及本插件接口面，跳过。
+
+- **接口复核**：`llm/stream` waterfall 与 `GenerateOptions`/`StreamChunk`/`TokenUsage` 字段、`tools.register` 契约与 `assertObjectJsonSchema` 子集（5 个工具的参数/输出 schema 全通过）、`settings.describe/mutate` 与 volatile 路径、`connection.fetch.register` owner-only exact route、`sessionController.selectModel`/`agentDefaultModel`/`credentials.resolve`、`dsh-llm-deepseek` `serialize.ts:151` 的 `options.system` 合并、Client slot 与模块加载格式在 0.4.0-alpha.1 保持兼容；无需改 Host/Client 运行逻辑。
+
+- **清单/范围**：`engines.dsh: ^0.3.0-rc.2 || ^0.4.0-alpha.1`（DSH `dsh-app-boot` 使用 npm semver + `includePrerelease: true`；实测接受 `0.3.0-rc.2`/`0.3.0-rc.4`/`0.4.0-alpha.1`，拒绝 `0.4.0-alpha.0` 与 `0.5.0-alpha.1`）；`dsh.client.inject` 补上 `@deepseek-ai/dsh-client-ui-conversation`；设置页提示去掉硬编码旧版本号并重新生成 `client.js`。
+
+- **实机验证**：在本机运行中的 DSH 0.4.0-alpha.1 中 `@local/dsh-nuaa-gateway` 版本更新为 2.18.0 且不再有 `incompatible-version`；`plugin_manager set_bundle` 返回 `applied`；`list_plugins` 显示 `include:nuaa-gateway` 为 `active`；`cordis_inspect` 的 Host `Tool.listTools` 含 5 个 `nuaa_*` 工具，Client `Slots.listSubTree` 显示 `nuaa-fallback-ask` / `nuaa-model-picker` / `nuaa-campus` 为 `active`。**未做真实浏览器视觉/焦点/IME/多标签页手测，也未重跑 0.3 宿主或真实模型请求。**
 
 ## 12. 设计不变式与后续注意
 
@@ -461,7 +473,8 @@ DSH 的 Client 模块系统要求每个包一个 `client.js` 入口；因此源�
 - **网关拉取与设置锁**：`gateway-catalog.js` 只在显式拉取时访问 `/v1/models`，不在模型请求中自动同步；解析嵌套 `model_info`，只保留 DSH 支持的 `text/image`，不返回 Key；目录快照仅当前运行期保留，不修改 `NUAA_MODELS`/`cordis.patch.yml`。`model-locks.js` 只存模型 id、名称映射与元数据；同一个 JSON 同时保存 `ids` 与 `names`，默认路径为 `<DSH_PROFILE_DIR>/nuaa-gateway-model-locks.json`（`modelLockStorePath` 覆盖，`false` 关闭持久化），启动时 `createGatewayCatalog({names})` 读取并优先于硬编码名；读取 `/models` 时从 DSH settings 已保存名称回填但不覆盖锁文件/网关名称；锁只阻止拉取设置/恢复默认的自动替换、不禁止手动编辑；不要把锁/名称伪造进 DSH 模型 schema。
 - **标称值与硬顶**：网关 `context_window`/`max_tokens` 是标称值；默认模型 `deepseek-v4.1-flash` 实测合计硬顶为 272144；2026-12-25 用户报错证实部分工具路由的 `max_completion_tokens` 硬顶为 393216。拉取设置可以填标称值，但必须保留 `maxTokens < contextWindow` 约束与「标称值不等于实际硬顶」提示，并受 `GATEWAY_MAX_COMPLETION_TOKENS` 硬顶与模型 `limits` 约束；不能把标称值写成已验证硬顶。已保存的超限 `maxTokens` 在插件启动完成后的延迟修复中自动钳制（`scheduleNuaaModelMaxTokenRepair`，不得在 `apply` 内执行），并在 `llm/stream` 做最后兜底。
 - **启动期禁止配置写入（HMR 死锁）**：`plugin.apply()` 必须是同步函数，不得 `await` 或等待 `settings.mutate/update/replace`、`configEditor.edit`、`hmr.runExclusive` 等配置写入。DSH 启动流程中 HMR 配置刷新操作占用 `runExclusive` 队列并等待 `loader.await()`，而 `loader.await()` 等待各插件 `apply` 返回；在 `apply` 内等待写入会形成环形等待，宿主永不发送 `ready`，Electron 主窗口保持隐藏（2026-12-26 的 2.17.1 故障即此：`await repairNuaaModelMaxTokens` 在 profile 有超限 `maxTokens` 时触发 `settings.mutate`）。持久化修复只能延迟到 `apply` 返回后（`scheduleNuaaModelMaxTokenRepair`：定时器 + `unref` + `ctx.effect` 清理），其它写入只能来自用户触发的路由/运行期操作。`test/cases/models.mjs` 有 `apply` 同步、apply 期间零写入、延迟修复与源码静态守卫；改动启动路径前请先读 AGENTS 不变量 20。
-- **思考档位**：`reasoningEfforts` 的键只用 DSH 0.3.0-rc.2 schema 支持的七档；`off` 的 wire 值保持 `null`（由 `thinkingFormat: deepseek` 发 disabled）；不要添加 DSH schema 不认识的 `none`/`ultra` 键；provider 初始 `reasoning: high`。默认思考档位在「模型设置」是 **provider 级**（所有模型共用；显式会话选择覆盖），不要伪造 per-model reasoning 配置或 monkeypatch DSH。
+- **思考档位**：`reasoningEfforts` 的键只用 DSH 0.3.0-rc.2 与 0.4.0-alpha.1 schema 支持的七档；`off` 的 wire 值保持 `null`（由 `thinkingFormat: deepseek` 发 disabled）；不要添加 DSH schema 不认识的 `none`/`ultra` 键；provider 初始 `reasoning: high`。默认思考档位在「模型设置」是 **provider 级**（所有模型共用；显式会话选择覆盖），不要伪造 per-model reasoning 配置或 monkeypatch DSH。
+- **DSH 0.4 兼容性**：`engines.dsh` 保持 `^0.3.0-rc.2 || ^0.4.0-alpha.1`；0.4.0-alpha.1 与 0.3.x 共用相同模型 schema/工具 schema/设置 API（2.18.0 已核对）。不要因 pi-ai 内置目录变化改动本插件的 19 模型目录/容量/7 档思考配置；升级 DSH 前先按新版升级指南重新核对。
 - **Client 三标签模型菜单**：唯一入口是 `conversation.input.left` 校园/额度状态灯的**右键**（`preventDefault` 后派发 `nuaa-gateway:open-models`）；左键不得改变原行为；不要往 DSH 模型选单（`conversation.input.model.options`）或输入栏再加模型入口。弹窗三页（选择/计价/设置）共享状态和保存，用 `--dsw-*` 主题变量并且焦点在卸载时恢复；`client.js` 是生成物，`npm run build:client` 后再测试。
 - **计价边界**：本地快照只含 2026-12-14 基准价（CNY/百万 tokens）与时段，不含动态 discounts；UI 必须写「估算，以 /v1/me 为准」。更新价格时同步 Host 快照、Client helper 测试与文档快照日期。
 - **本地记录价格表边界**：`price-book.js` 只存模型 id、时段/说明、四项单价、备注与时间，不存 prompt/响应/Key；`POST /api/nuaa-gateway/prices` 必须整表校验后原子替换，非法请求不改变旧表；模型必须是 NUAA 目录 id、时段非空、单价非负或 null、至少一项单价、ID 唯一且 ≤500 条；默认仅内存，只有 `priceStorePath` 才写本地 JSON。价格表是用户记录，不是账单/实扣证据；界面/文档必须写明以 `/v1/me` 为准。

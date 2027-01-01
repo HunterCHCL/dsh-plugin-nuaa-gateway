@@ -1,6 +1,6 @@
 # AGENTS.md — NUAA 网关插件的协作约定
 
-本仓库是 `@local/dsh-nuaa-gateway` 的 DSH bundle（当前 2.17.2，目标 DSH `^0.3.0-rc.2`）。**开始任何工作前先读本文件，再读 `docs/HANDOFF.md` 和 `docs/WORKLOG.md`。**
+本仓库是 `@local/dsh-nuaa-gateway` 的 DSH bundle（当前 2.18.0，目标 DSH `^0.3.0-rc.2 || ^0.4.0-alpha.1`）。**开始任何工作前先读本文件，再读 `docs/HANDOFF.md` 和 `docs/WORKLOG.md`。**
 
 ## 先读哪些文档
 
@@ -63,7 +63,7 @@ $env:SMOKE_LIVE='1'; npm test    # 额外请求真实 /v1/me 与 /v1/models（�
 10. **测试**：所有 `check(...)` 必须 `await`；默认测试不能访问外网（只能 127.0.0.1 或注入假 DNS/流）；测试失败必须使退出码非零。新增/修复行为要加回归测试。
 11. **版本/文档**：改行为后同步更新 `CHANGELOG.md`、`docs/ARCHITECTURE.md`（若结构/契约变了）、`docs/CODE-REVIEW.md`（问题状态）与 `docs/WORKLOG.md`（追加，不覆盖历史）。交接状态变化写 `docs/HANDOFF.md`。
 12. **模型可见性**：默认 19 个全部暴露；模型选择器只由 `conversation.input.left` 的校园/额度状态灯右键打开（左键保持原行为：非校内时拉起 EasyConnect，其它状态刷新）；**不要**再往 `conversation.input.model.options` 或输入栏加模型入口。保存只通过 `ctx.settings.mutate` 写 `llm-pi-ai` 的 `providers.nuaa.models`（带 revision；stale 返回 409），**不要 monkeypatch DSH 的 `ctx.llm`/`modelController`**。至少保留一个模型；未知/重复 id 拒绝（显式拉取到当前运行期目录的新模型除外）；保留用户自定义模型和已有条目字段。取消勾选会让该模型从 DSH `models/catalog` 消失，使用它的会话需要切换。新模型目录快照不落盘；重启后需再次「拉取模型」重新发现。
-13. **思考档位与默认值**：19 个 NUAA 模型均有 `reasoningEfforts` 七档（`off/minimal/low/medium/high/xhigh/max`，DSH 0.3.0-rc.2 的 schema 允许的集合）；`off` 的值保持 `null`，由 `compat.thinkingFormat: deepseek` 发 `thinking.type=disabled`，其它档发 `enabled` + `reasoning_effort`。provider 默认 `reasoning` 初始 `high`，可在「模型设置」页改成七档之一（DSH 只支持 provider 级默认，所有 NUAA 模型共用；显式会话选择覆盖它）。**不要**添加 DSH 不认识的 `none`/`ultra` 键，也不要伪造 per-model default effort 或 monkeypatch DSH。
+13. **思考档位与默认值**：19 个 NUAA 模型均有 `reasoningEfforts` 七档（`off/minimal/low/medium/high/xhigh/max`，DSH 0.3.0-rc.2 与 0.4.0-alpha.1 的 schema 允许的集合）；`off` 的值保持 `null`，由 `compat.thinkingFormat: deepseek` 发 `thinking.type=disabled`，其它档发 `enabled` + `reasoning_effort`。provider 默认 `reasoning` 初始 `high`，可在「模型设置」页改成七档之一（DSH 只支持 provider 级默认，所有 NUAA 模型共用；显式会话选择覆盖它）。**不要**添加 DSH 不认识的 `none`/`ultra` 键，也不要伪造 per-model default effort 或 monkeypatch DSH。
 14. **模型三标签菜单 UI**：`client.js` 仍为生成物；三个 slot 注册（overlay 两个、input.left 一个）。弹窗三页共享状态和保存：模型选择（沿用原筛选/勾选/全选/清空与 revision/STALE；新增「拉取模型」显式合并网关目录，新模型默认不勾选、已有选择/草稿保留）、模型计价（本地用量图表/按日期+时段推断价 + 可编辑的「已记录的价格」表 + 只读基准快照；进入该页读取 `/api/nuaa-gateway/usage`，可刷新；价格表读写走 `/api/nuaa-gateway/prices`）、模型设置（provider 默认思考档位 + 逐模型 `contextWindow`/`maxTokens`，上限来自目录标称，输出必须小于上下文；新增「拉取模型设置」填入网关标称值，未锁定草稿覆盖并提示，`max_tokens >= context_window` 钳制为 `context_window - 1`；每个模型可加设置锁，锁只阻止自动替换/恢复默认、不禁止手动编辑）。弹窗用 `--dsw-*` 主题变量；Escape/Tab/焦点恢复必须有；保存成功发 `nuaa-gateway:models-changed`（目前没有按钮订阅计数，事件保留给外部刷新）；退出/卸载清理监听器和焦点。POST 一次原子写 `models` 与可选 `reasoning`；保存只走 `ctx.settings.mutate` 带 revision。真实 DSH/browser 未手测时不要写成已验证。
 15. **本地计价边界**：`src/host/pricing.js` 是 2026-12-14 的基准价快照（CNY / 每 1M tokens），不包含 `/v1/models` 的动态 `discounts` 或实际账单；界面必须保持「估算，以 /v1/me 为准」的措辞。更新价格时同时更新 Host 快照、Client helper 测试、ARCHITECTURE/CHANGELOG/HANDOFF 与快照日期；不要把短样本或 HTTP 200 写成扣费已验证。
 16. **本地价格表边界**：`price-book.js` 只保存模型 id、时段名称/说明、四项单价、备注与更新时间（不保存 prompt/响应/Key）；`POST /api/nuaa-gateway/prices` 校验整表后原子替换（已知 NUAA 模型、非空时段、非负数字单价、至少一项单价、唯一记录 ID、最多 500 条）；默认仅内存，只有插件行配置 `priceStorePath` 才写本地 JSON。价格表是用户记录（可由推断表一键记录或手工编辑不同时段的不同价格），不是账单/实扣证据；界面与文档必须写明「以 /v1/me 实扣为准」。
@@ -83,12 +83,12 @@ $env:SMOKE_LIVE='1'; npm test    # 额外请求真实 /v1/me 与 /v1/models（�
 
 ## 已知未验证 / 常见坑
 
-- 本机 DSH Desktop 现为 **0.3.0-rc.4**（2.17.2 用其宿主进程验证启动修复）；接口契约在 **0.3.0-rc.2** 安装包核对；`engines.dsh: ^0.3.0-rc.2`，旧版 0.2.x 未验证。
+- 本机 DSH Desktop 现为 **0.4.0-alpha.1**（2.18.0 用其宿主验证 linked bundle 不再被 `incompatible-version` 拒绝；插件行 `active`、5 个 `nuaa_*` 工具与 3 个 Client slot 已注册）；接口契约按 **0.4.0-alpha.1** 安装包核对并保留 **0.3.0-rc.2** 兼容范围；`engines.dsh: ^0.3.0-rc.2 || ^0.4.0-alpha.1`，旧版 0.2.x 未验证（本轮未重跑 0.3 宿主）。
 - 没有 API Key 时不要运行 `SMOKE_LIVE=1`；不要把 Key 写进任何仓库文件或日志。
 - 2026-12-14 真实 `/v1/models` 有 19 个模型；新模型出现/下线时按 `src/host/models.js` → `cordis.patch.yml` → `test/cases/config.mjs` → 文档 → `build:client`/构建 的顺序同步。`SMOKE_LIVE=1` 会验证内置 19 个 id 都在目录，但不会自动探测发现新模型。
 - 只有 `deepseek-v4.1-flash` 实测过完整合计上下文/关闭思考；4 个 1.02M 模型（`deepseek-flash`、`deepseek-v4-pro-0813`、`deepseek/deepseek-v4-pro-0813`、`deepseek/deepseek-v4.1-flash`）按用户要求使用目录标称 1024000，尚未逐模型实测网关实际合计上限；其它模型用同一 272144 上限保守封顶，尚未逐模型验证容量上限、全部档位和 off。19 个模型各发过一条 `reasoning_effort=high` 的极小 chat（均 200），但 HTTP 200 不等于档位强弱或稳定。
 - 默认压缩阈值计算依赖 `dsh-compaction-basic` 默认 `headroomTokens=65536` / `thresholdRatio=0.8`；若 profile 自定义 `modelPolicies`，以实际配置为准。
-- DSH `agent-loop` 的请求通常没有 `options.system`（system 是首条 system-role 消息）；回退通知通过 `options.system` 传给 DeepSeek 官方 adapter 的 `serialize` 合并，这依赖 DSH 当前 adapter 行为（已在 0.3.0-rc.2 核对）。
+- DSH `agent-loop` 的请求通常没有 `options.system`（system 是首条 system-role 消息）；回退通知通过 `options.system` 传给 DeepSeek 官方 adapter 的 `serialize` 合并，这依赖 DSH 当前 adapter 行为（已在 0.3.0-rc.2 核对；0.4.0-alpha.1 的 `dsh-llm-deepseek/src/serialize.ts:151` 仍合并 `options.system`）。
 - `nuaa_gateway_health` 的探测只尝试一次，不走本插件重试/回退（这是有意行为）。
 - Client UI 文案仍为硬编码中文；三标签模型菜单与计价页高峰时段编辑页的真实浏览器视觉、钟表弹层、焦点恢复、IME、多标签页同步尚未手测。现有无 DOM 的 React hooks 桩渲染测试覆盖加载、切页、校验、保存、拉取模型/设置与设置锁及编辑页触发逻辑，但不等于浏览器验收；FallbackGate 队列也没有组件级 React 测试。2.16.0～2.16.3 的网关拉取、动态新模型、名称更新与 `modelLockStorePath` 名称/锁持久化（含 2.16.3 默认路径与 DSH settings 回填）只有离线 127.0.0.1/临时目录/fixtures 测试，真实网关与真实 profile 未手测；2.17.0 的时段规则/持久化/编辑页同样只有离线测试，真实 profile 重启与真实浏览未手测。
 - **不要在 `apply` 里写设置**：2026-12-26 曾因 2.17.1 在 `apply` 末尾 `await repairNuaaModelMaxTokens`（触发 `settings.mutate`）导致 DSH 桌面端启动永久挂起无窗口（HMR `runExclusive` 等 `loader.await()` 等 `apply` 形成死锁）。启动修复已改为 `scheduleNuaaModelMaxTokenRepair` 延迟 1s 执行；改插件启动路径前先读不变量 20，并用真实宿主进程或 `test/cases/models.mjs` 的同步 apply/静态守卫保护。

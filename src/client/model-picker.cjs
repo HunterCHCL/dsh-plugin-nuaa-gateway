@@ -1476,7 +1476,7 @@ function createModelPicker(React, h) {
           h('div', { key: 'copy', className: 'nuaa-settings-reasoning-copy' }, [
             h('span', { key: 'label', className: 'nuaa-settings-label' }, '默认思考档位'),
             h('span', { key: 'hint', className: 'nuaa-settings-hint' },
-              'DSH 0.3.0-rc.2 只提供 provider 级默认，作用于全部 NUAA 模型；会话里显式选择会覆盖它。'),
+              'DSH 当前只提供 provider 级默认，作用于全部 NUAA 模型；会话里显式选择会覆盖它。'),
           ]),
           h('select', {
             key: 'select',
